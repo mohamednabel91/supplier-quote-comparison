@@ -75,3 +75,15 @@ def test_summary_rows(tmp_path, monkeypatch):
         "Max Savings vs. Highest",
     ]
     assert ws["F11"].value == "=INDEX($B$8:$B$9,MATCH(MAX($I$8:$I$9),$I$8:$I$9,0))"
+
+
+def test_report_formatting(tmp_path, monkeypatch):
+    ws = export(tmp_path, monkeypatch, [("X", 2.0, 0, 7), ("Y", 2.2, 0, 2)], 500, 70)
+
+    assert ws["B7"].fill.fgColor.rgb.endswith(sqc.HEADER_COLOR)
+    assert ws["B2"].alignment.horizontal == "left"
+    assert ws["A8"].alignment.horizontal == "center"
+
+    highlights = list(ws.conditional_formatting)
+    assert [str(cf.sqref) for cf in highlights] == ["A8:I9"]
+    assert highlights[0].rules[0].formula == ["$I8=MAX($I$8:$I$9)"]

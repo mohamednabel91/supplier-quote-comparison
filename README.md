@@ -9,7 +9,7 @@ The application calculates total landed cost based on:
 - Delivery Cost
 - Lead Time
 
-It automatically ranks suppliers from lowest to highest total cost, identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
+It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
 ---
 
@@ -38,7 +38,9 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Total Landed Cost Calculation
 
-✅ Supplier Ranking
+✅ Weighted Scoring (Normal / Urgent / Custom)
+
+✅ Supplier Ranking by Score
 
 ✅ Fastest Lead Time Identification
 
@@ -56,9 +58,44 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ## Screenshot
 
-### Sample Comparison Output
+### Sample Comparison Output (Urgent Priority)
 
 ![Supplier Quote Comparison](screenshots/comparison_output.png)
+
+---
+
+## Weighted Scoring (v1.5.0)
+
+The cheapest quote is not always the right one. When a request is urgent, a supplier who delivers in 2 days can be worth more than one who is slightly cheaper but needs a week.
+
+After entering the quantity, choose the request priority:
+
+```text
+Request priority (price/lead time): (1) Normal 70/30  |  (2) Urgent 40/60  |  (3) Custom  [Enter = Normal]
+```
+
+| Priority | Price | Lead Time | When to use it |
+|---|---|---|---|
+| Normal (default) | 70% | 30% | Regular, planned purchases |
+| Urgent | 40% | 60% | A delay would cost more than the price difference |
+| Custom | 0-100% | the rest | Any other balance you need |
+
+Each supplier gets two scores from 0 to 100: the lowest total cost gets 100 and the highest gets 0, and the same goes for lead time. The final score combines them using the chosen weights, and the table is ranked by it.
+
+Example with two suppliers and a quantity of 500:
+
+| Supplier | Total Cost | Lead Time | Normal (70/30) | Urgent (40/60) |
+|---|---|---|---|---|
+| X | 1000.000 KWD | 7 days | **70.0** | 40.0 |
+| Y | 1100.000 KWD | 2 days | 30.0 | **60.0** |
+
+X wins a normal request, Y wins an urgent one.
+
+When two suppliers share the top spot, the summary marks it as a tie. Equal scores are ranked by lower total cost, then fewer days.
+
+**In the Excel report**, the price weight sits in cell `B4`. Change it and the scores, ranks, priority label, and Best Overall all update on their own. The top-scoring supplier is highlighted in green, and the highlight moves with it:
+
+![Excel report with weighted scores](screenshots/weighted_excel_report.png)
 
 ---
 
@@ -119,37 +156,51 @@ quote_comparison_20261128_102455.xlsx
 
 1. Choose sample data, enter quotations manually, or import them from Excel.
 2. Enter required quantity.
-3. The system calculates total landed cost.
-4. Suppliers are automatically ranked.
-5. Review the cheapest and fastest options.
-6. Export the comparison to Excel if needed.
+3. Choose the request priority (Normal, Urgent, or Custom).
+4. The system calculates total landed cost and a weighted score for each supplier.
+5. Suppliers are ranked by score.
+6. Review the best overall, cheapest, and fastest options.
+7. Export the comparison to Excel if needed.
 
 ---
 
 ## Example
 
-Input:
+The built-in sample (mode 1) has five suppliers, each with a different trade-off:
+
+| Supplier | Unit Price | Delivery | Lead Time | Total Cost (Qty 500) |
+|---|---|---|---|---|
+| Supplier A | 2.500 | 5.000 | 3 days | 1255.000 KWD |
+| Supplier B | 2.400 | 10.000 | 6 days | 1210.000 KWD |
+| Supplier C | 2.600 | 0.000 | 2 days | 1300.000 KWD |
+| Supplier D | 2.450 | 15.000 | 4 days | 1240.000 KWD |
+| Supplier E | 2.700 | 0.000 | 1 day | 1350.000 KWD |
+
+Normal priority (70/30), the cheapest supplier wins:
 
 ```text
-Supplier A
-Unit Price: 2.500
-Delivery: 5.000
-Lead Time: 3 days
+#1    Supplier B     2.400        10.000      6      70.0    1210.000 KWD
+#2    Supplier D     2.450        15.000      4      67.0    1240.000 KWD
+#3    Supplier A     2.500        5.000       3      65.5    1255.000 KWD
+#4    Supplier C     2.600        0.000       2      49.0    1300.000 KWD
+#5    Supplier E     2.700        0.000       1      30.0    1350.000 KWD
 
-Supplier B
-Unit Price: 2.400
-Delivery: 10.000
-Lead Time: 1 day
-
-Quantity: 500
+🏆 Best Overall : Supplier B (score 70.0, Normal 70/30)
+💰 Best Price   : Supplier B (1210.000 KWD)
+⚡ Fastest Lead : Supplier E (1 day(s))
+📉 Max Savings  : 140.000 KWD (vs. Supplier E)
 ```
 
-Output:
+Urgent priority (40/60), Supplier A wins. Supplier E is the fastest, but it costs too much to come out on top:
 
 ```text
-Best Price   : Supplier B
-Fastest Lead : Supplier B
-Max Savings  : 45.000 KWD
+#1    Supplier A     2.500        5.000       3      63.1    1255.000 KWD
+#2    Supplier C     2.600        0.000       2      62.3    1300.000 KWD
+#3    Supplier E     2.700        0.000       1      60.0    1350.000 KWD
+#4    Supplier D     2.450        15.000      4      55.4    1240.000 KWD
+#5    Supplier B     2.400        10.000      6      40.0    1210.000 KWD
+
+🏆 Best Overall : Supplier A (score 63.1, Urgent 40/60)
 ```
 
 ---
@@ -195,6 +246,15 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.5.0
+
+- Added weighted scoring: suppliers are ranked by a score that balances total cost and lead time
+- Request priority before each comparison: Normal (70/30), Urgent (40/60), or Custom
+- New Best Overall line, and ties are now shown instead of picking one supplier silently
+- Excel report now includes Cost Score, Speed Score, and Score columns, with an editable price weight that recalculates the whole report and a green highlight on the top-scoring supplier
+- Sample mode now has 5 suppliers with different trade-offs, so Normal and Urgent pick different winners
+- Added tests for scoring, priority input, and the Excel report
 
 ### v1.4.1
 
@@ -245,7 +305,6 @@ python -m pytest
 
 ## Future Improvements
 
-- Weighted Supplier Evaluation
 - Commercial Comparison Matrix
 - Multiple Currency Support
 - PDF Export

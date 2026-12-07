@@ -49,19 +49,29 @@ def test_total_cost():
     assert calculate_total(quote, 500) == pytest.approx(1210)
 
 
-def test_sample_quotes_normal_priority():
-    quotes = make_quotes(
-        [
-            (q["supplier"], q["unit_price"], q["delivery_cost"], q["lead_time_days"])
-            for q in sqc.sample_quotes
-        ],
-        500,
-    )
-    score_quotes(quotes, 70)
+def sample(qty):
+    rows = [
+        (q["supplier"], q["unit_price"], q["delivery_cost"], q["lead_time_days"])
+        for q in sqc.sample_quotes
+    ]
+    return make_quotes(rows, qty)
 
-    assert scores(quotes) == {"Supplier A": 50, "Supplier B": 100, "Supplier C": 0}
-    ranked = [q["supplier"] for q in rank_by_score(quotes)]
-    assert ranked == ["Supplier B", "Supplier A", "Supplier C"]
+
+def test_sample_quotes_normal_priority():
+    quotes = score_quotes(sample(500), 70)
+
+    ranked = [q["supplier"][-1] for q in rank_by_score(quotes)]
+    assert ranked == ["B", "D", "A", "C", "E"]  # cheapest wins
+    assert scores(quotes)["Supplier B"] == 70
+
+
+def test_sample_quotes_urgent_priority():
+    quotes = score_quotes(sample(500), 40)
+
+    ranked = [q["supplier"][-1] for q in rank_by_score(quotes)]
+    # A wins on balance, not E (fastest but most expensive)
+    assert ranked == ["A", "C", "E", "D", "B"]
+    assert scores(quotes)["Supplier A"] == 63.1
 
 
 def test_urgent_priority_can_change_the_winner():

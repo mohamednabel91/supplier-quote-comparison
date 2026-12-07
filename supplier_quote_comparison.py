@@ -11,12 +11,12 @@
 """
 Supplier Quote Comparison CLI Tool
 
-Evaluates and ranks supplier quotations based on total landed cost
-(unit price * quantity + delivery cost) and highlights the most
-cost-effective and fastest delivery options.
+Evaluates and ranks supplier quotations by a weighted score of total
+landed cost (unit price * quantity + delivery cost) and lead time, and
+highlights the best overall, cheapest, and fastest options.
 
 Author: Mohamed Nabel
-Version: 1.4.1
+Version: 1.5.0
 """
 
 import math
@@ -26,11 +26,12 @@ from datetime import datetime
 from typing import Literal
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
-__version__ = "1.4.1"
+__version__ = "1.5.0"
 
 # Request priority presets: (name, price weight %). Lead time gets the rest.
 PRIORITY_PRESETS = {
@@ -38,6 +39,8 @@ PRIORITY_PRESETS = {
     "2": ("Urgent", 40),
 }
 SCORE_DECIMALS = 1
+HEADER_COLOR = "DDEBF7"  # light blue, shared by the template and the report
+BEST_COLOR = "C6EFCE"  # light green for the top-scoring supplier
 LINE_WIDTH = 76
 
 TEMPLATE_HEADERS = [
@@ -48,6 +51,7 @@ TEMPLATE_HEADERS = [
 ]
 TEMPLATE_ROWS = 200  # rows that get number validation in the template
 
+# Five suppliers with different trade-offs, so Normal and Urgent pick different winners
 sample_quotes = [
     {
         "supplier": "Supplier A",
@@ -59,13 +63,25 @@ sample_quotes = [
         "supplier": "Supplier B",
         "unit_price": 2.400,
         "delivery_cost": 10.000,
-        "lead_time_days": 1,
+        "lead_time_days": 6,
     },
     {
         "supplier": "Supplier C",
         "unit_price": 2.600,
         "delivery_cost": 0.000,
-        "lead_time_days": 5,
+        "lead_time_days": 2,
+    },
+    {
+        "supplier": "Supplier D",
+        "unit_price": 2.450,
+        "delivery_cost": 15.000,
+        "lead_time_days": 4,
+    },
+    {
+        "supplier": "Supplier E",
+        "unit_price": 2.700,
+        "delivery_cost": 0.000,
+        "lead_time_days": 1,
     },
 ]
 
@@ -140,6 +156,7 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     ws["B5"] = "=100-B4"
     for row in range(2, 6):
         ws.cell(row=row, column=1).font = bold
+        ws.cell(row=row, column=2).alignment = Alignment(horizontal="left")
     ws["C4"] = "Edit B2 or B4 to recalculate"
     ws["C4"].font = Font(italic=True, color="808080")
 
@@ -168,7 +185,10 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     ]
     header_row = 7
     for col, header in enumerate(headers, start=1):
-        ws.cell(row=header_row, column=col, value=header).font = bold
+        cell = ws.cell(row=header_row, column=col, value=header)
+        cell.font = bold
+        cell.fill = PatternFill("solid", fgColor=HEADER_COLOR)
+        cell.border = Border(bottom=Side(style="thin"))
 
     start_row = header_row + 1
     end_row = start_row + len(sorted_quotes) - 1
@@ -179,7 +199,8 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     for offset, quote in enumerate(sorted_quotes):
         row = start_row + offset
 
-        ws.cell(row=row, column=1, value=f"=RANK(I{row},{scores},0)")
+        rank_cell = ws.cell(row=row, column=1, value=f"=RANK(I{row},{scores},0)")
+        rank_cell.alignment = Alignment(horizontal="center")
         supplier_cell = ws.cell(row=row, column=2, value=quote["supplier"])
         supplier_cell.data_type = "s"  # keep names starting with "=" as text
         ws.cell(row=row, column=3, value=quote["unit_price"])
@@ -205,6 +226,16 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
             ws.cell(row=row, column=col).number_format = "0.000"
         for col in (7, 8, 9):
             ws.cell(row=row, column=col).number_format = "0.0"
+
+    # Highlight the top score; it moves on its own if the weight is edited
+    ws.conditional_formatting.add(
+        f"A{start_row}:I{end_row}",
+        FormulaRule(
+            formula=[f"$I{start_row}=MAX({scores})"],
+            # Excel reads conditional fills from bgColor, LibreOffice from fgColor
+            fill=PatternFill("solid", fgColor=BEST_COLOR, bgColor=BEST_COLOR),
+        ),
+    )
 
     summary_row = end_row + 2
     summary = [
@@ -262,7 +293,7 @@ def create_template(folder="."):
     ws.title = "Quotes"
 
     ws.append(TEMPLATE_HEADERS)
-    header_fill = PatternFill("solid", fgColor="DDEBF7")
+    header_fill = PatternFill("solid", fgColor=HEADER_COLOR)
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = header_fill
