@@ -11,12 +11,12 @@
 """
 Supplier Quote Comparison CLI Tool
 
-Evaluates and ranks supplier quotations based on total landed cost
-(unit price * quantity + delivery cost) and highlights the most
-cost-effective and fastest delivery options.
+Evaluates and ranks supplier quotations by a weighted score of total
+landed cost (unit price * quantity + delivery cost) and lead time, and
+highlights the best overall, cheapest, and fastest options.
 
 Author: Mohamed Nabel
-Version: 1.4.1
+Version: 1.5.0
 """
 
 import math
@@ -26,10 +26,22 @@ from datetime import datetime
 from typing import Literal
 
 from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
+
+__version__ = "1.5.0"
+
+# Request priority presets: (name, price weight %). Lead time gets the rest.
+PRIORITY_PRESETS = {
+    "1": ("Normal", 70),
+    "2": ("Urgent", 40),
+}
+SCORE_DECIMALS = 1
+HEADER_COLOR = "DDEBF7"  # light blue, shared by the template and the report
+BEST_COLOR = "C6EFCE"  # light green for the top-scoring supplier
+LINE_WIDTH = 76
 
 TEMPLATE_HEADERS = [
     "Supplier",
@@ -39,6 +51,7 @@ TEMPLATE_HEADERS = [
 ]
 TEMPLATE_ROWS = 200  # rows that get number validation in the template
 
+# Five suppliers with different trade-offs, so Normal and Urgent pick different winners
 sample_quotes = [
     {
         "supplier": "Supplier A",
@@ -50,13 +63,25 @@ sample_quotes = [
         "supplier": "Supplier B",
         "unit_price": 2.400,
         "delivery_cost": 10.000,
-        "lead_time_days": 1,
+        "lead_time_days": 6,
     },
     {
         "supplier": "Supplier C",
         "unit_price": 2.600,
         "delivery_cost": 0.000,
-        "lead_time_days": 5,
+        "lead_time_days": 2,
+    },
+    {
+        "supplier": "Supplier D",
+        "unit_price": 2.450,
+        "delivery_cost": 15.000,
+        "lead_time_days": 4,
+    },
+    {
+        "supplier": "Supplier E",
+        "unit_price": 2.700,
+        "delivery_cost": 0.000,
+        "lead_time_days": 1,
     },
 ]
 
@@ -65,18 +90,87 @@ def calculate_total(quote, qty):
     return (quote["unit_price"] * qty) + quote["delivery_cost"]
 
 
-def export_to_excel(sorted_quotes, qty):
+def _scale(value, best, worst):
+    """Turn a value into 0-100, where the best value gets 100."""
+    if math.isclose(best, worst):
+        return 100.0  # everyone is equal on this point
+    return (worst - value) / (worst - best) * 100
+
+
+def score_quotes(quotes, price_weight):
+    """Add cost_score, speed_score and score (all 0-100) to each quote.
+
+    Needs total_cost on every quote. price_weight is a percentage (0-100),
+    and lead time gets the rest. Lower cost and fewer days score higher.
+    """
+    speed_weight = 100 - price_weight
+    costs = [q["total_cost"] for q in quotes]
+    days = [q["lead_time_days"] for q in quotes]
+
+    for q in quotes:
+        cost_score = _scale(q["total_cost"], min(costs), max(costs))
+        speed_score = _scale(q["lead_time_days"], min(days), max(days))
+        score = (cost_score * price_weight + speed_score * speed_weight) / 100
+        # Rounded once here, so ranking, ties and the printed table all agree
+        q["cost_score"] = round(cost_score, SCORE_DECIMALS)
+        q["speed_score"] = round(speed_score, SCORE_DECIMALS)
+        q["score"] = round(score, SCORE_DECIMALS)
+    return quotes
+
+
+def rank_by_score(quotes):
+    """Highest score first. Equal scores go to the cheaper, then faster quote."""
+    return sorted(
+        quotes,
+        key=lambda q: (-q["score"], q["total_cost"], q["lead_time_days"]),
+    )
+
+
+def tied_with(quotes, key, value):
+    """Return the suppliers whose quote[key] equals value."""
+    return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
+
+
+def export_to_excel(sorted_quotes, qty, price_weight=70):
     wb = Workbook()
     ws = wb.active
     assert ws is not None
     ws.title = "Supplier Quotes"
+    bold = Font(bold=True)
 
     ws["A1"] = "Supplier Quote Comparison Report"
     ws["A1"].font = Font(size=14, bold=True)
 
+    # Inputs: change the quantity or the price weight and everything below updates
     ws["A2"] = "Requested Quantity"
-    ws["A2"].font = Font(bold=True)
     ws["B2"] = qty
+    ws["A3"] = "Priority"
+    # The label follows B4, so it stays right if the weight is edited later
+    label = '"Custom"'
+    for name, weight in reversed(list(PRIORITY_PRESETS.values())):
+        label = f'IF($B$4={weight},"{name}",{label})'
+    ws["B3"] = f"={label}"
+    ws["A4"] = "Price Weight %"
+    ws["B4"] = price_weight
+    ws["A5"] = "Lead Time Weight %"
+    ws["B5"] = "=100-B4"
+    for row in range(2, 6):
+        ws.cell(row=row, column=1).font = bold
+        ws.cell(row=row, column=2).alignment = Alignment(horizontal="left")
+    ws["C4"] = "Edit B2 or B4 to recalculate"
+    ws["C4"].font = Font(italic=True, color="808080")
+
+    weight_rule = DataValidation(
+        type="whole",
+        operator="between",
+        formula1="0",
+        formula2="100",
+        showErrorMessage=True,
+        errorTitle="Invalid value",
+        error="Price weight must be a whole number from 0 to 100.",
+    )
+    weight_rule.add("B4")
+    ws.add_data_validation(weight_rule)
 
     headers = [
         "Rank",
@@ -85,60 +179,90 @@ def export_to_excel(sorted_quotes, qty):
         "Delivery Cost",
         "Lead Time (Days)",
         "Total Cost",
+        "Cost Score",
+        "Speed Score",
+        "Score",
     ]
-
-    header_font = Font(bold=True)
-
+    header_row = 7
     for col, header in enumerate(headers, start=1):
-        cell = ws.cell(row=4, column=col, value=header)
-        cell.font = header_font
+        cell = ws.cell(row=header_row, column=col, value=header)
+        cell.font = bold
+        cell.fill = PatternFill("solid", fgColor=HEADER_COLOR)
+        cell.border = Border(bottom=Side(style="thin"))
 
-    start_row = 5
-    for rank, quote in enumerate(sorted_quotes, start=1):
-        row = start_row + rank - 1
+    start_row = header_row + 1
+    end_row = start_row + len(sorted_quotes) - 1
+    costs = f"$F${start_row}:$F${end_row}"
+    days = f"$E${start_row}:$E${end_row}"
+    scores = f"$I${start_row}:$I${end_row}"
 
-        ws.cell(row=row, column=1, value=rank)
+    for offset, quote in enumerate(sorted_quotes):
+        row = start_row + offset
+
+        rank_cell = ws.cell(row=row, column=1, value=f"=RANK(I{row},{scores},0)")
+        rank_cell.alignment = Alignment(horizontal="center")
         supplier_cell = ws.cell(row=row, column=2, value=quote["supplier"])
         supplier_cell.data_type = "s"  # keep names starting with "=" as text
         ws.cell(row=row, column=3, value=quote["unit_price"])
         ws.cell(row=row, column=4, value=quote["delivery_cost"])
         ws.cell(row=row, column=5, value=quote["lead_time_days"])
-
         ws.cell(row=row, column=6, value=f"=(C{row}*$B$2)+D{row}")
+        # Same 0-100 scale as the terminal: best value gets 100, worst gets 0
+        ws.cell(
+            row=row,
+            column=7,
+            value=f"=IF(MAX({costs})=MIN({costs}),100,"
+            f"(MAX({costs})-F{row})/(MAX({costs})-MIN({costs}))*100)",
+        )
+        ws.cell(
+            row=row,
+            column=8,
+            value=f"=IF(MAX({days})=MIN({days}),100,"
+            f"(MAX({days})-E{row})/(MAX({days})-MIN({days}))*100)",
+        )
+        ws.cell(row=row, column=9, value=f"=ROUND((G{row}*$B$4+H{row}*$B$5)/100,1)")
 
-    end_row = start_row + len(sorted_quotes) - 1
+        for col in (3, 4, 6):
+            ws.cell(row=row, column=col).number_format = "0.000"
+        for col in (7, 8, 9):
+            ws.cell(row=row, column=col).number_format = "0.0"
 
-    lowest_row = end_row + 2
-    ws.cell(row=lowest_row, column=2, value="Lowest Total Cost").font = Font(bold=True)
-    ws.cell(
-        row=lowest_row, column=6, value=f"=MIN(F{start_row}:F{end_row})"
-    ).font = Font(bold=True)
-
-    savings_row = lowest_row + 1
-    ws.cell(row=savings_row, column=2, value="Max Savings vs. Highest").font = Font(
-        bold=True
+    # Highlight the top score; it moves on its own if the weight is edited
+    ws.conditional_formatting.add(
+        f"A{start_row}:I{end_row}",
+        FormulaRule(
+            formula=[f"$I{start_row}=MAX({scores})"],
+            # Excel reads conditional fills from bgColor, LibreOffice from fgColor
+            fill=PatternFill("solid", fgColor=BEST_COLOR, bgColor=BEST_COLOR),
+        ),
     )
-    ws.cell(
-        row=savings_row,
-        column=6,
-        value=f"=MAX(F{start_row}:F{end_row})-MIN(F{start_row}:F{end_row})",
-    ).font = Font(bold=True)
 
-    for column in ws.columns:
-        max_length = 0
-        column_index = column[0].column
-        if column_index is None:
-            continue
-        column_letter = get_column_letter(column_index)
+    summary_row = end_row + 2
+    summary = [
+        (
+            "Best Overall",
+            f"=INDEX($B${start_row}:$B${end_row},MATCH(MAX({scores}),{scores},0))",
+            None,
+        ),
+        ("Lowest Total Cost", f"=MIN({costs})", "0.000"),
+        ("Max Savings vs. Highest", f"=MAX({costs})-MIN({costs})", "0.000"),
+    ]
+    for offset, (label, formula, number_format) in enumerate(summary):
+        row = summary_row + offset
+        ws.cell(row=row, column=2, value=label).font = bold
+        cell = ws.cell(row=row, column=6, value=formula)
+        cell.font = bold
+        if number_format:
+            cell.number_format = number_format
 
-        for cell in column:
-            try:
-                if cell.value is not None:
-                    max_length = max(max_length, len(str(cell.value)))
-            except (TypeError, AttributeError):
-                pass
-
-        ws.column_dimensions[column_letter].width = min(max_length + 3, 30)
+    longest_name = max(len(q["supplier"]) for q in sorted_quotes)
+    widths = {"A": 20, "B": min(max(24, longest_name + 3), 40)}
+    for letter in "CDEFGHI":
+        widths[letter] = 14
+    widths["E"] = 17
+    for letter, width in widths.items():
+        ws.column_dimensions[letter].width = width
+    ws.freeze_panes = ws.cell(row=start_row, column=1)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"quote_comparison_{timestamp}.xlsx"
@@ -147,6 +271,7 @@ def export_to_excel(sorted_quotes, qty):
     open_workbook(filename)
 
     print(f"\n✅ Excel report saved: {filename}")
+    return filename
 
 
 def open_workbook(filename):
@@ -168,7 +293,7 @@ def create_template(folder="."):
     ws.title = "Quotes"
 
     ws.append(TEMPLATE_HEADERS)
-    header_fill = PatternFill("solid", fgColor="DDEBF7")
+    header_fill = PatternFill("solid", fgColor=HEADER_COLOR)
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = header_fill
@@ -377,6 +502,44 @@ def get_excel_quotes():
         return quotes
 
 
+def get_priority():
+    """Ask how urgent the request is. Returns (priority name, price weight %)."""
+    presets = "  |  ".join(
+        f"({key}) {name} {weight}/{100 - weight}"
+        for key, (name, weight) in PRIORITY_PRESETS.items()
+    )
+    custom_key = str(len(PRIORITY_PRESETS) + 1)
+
+    while True:
+        choice = input(
+            f"\nRequest priority (price/lead time): {presets}  |  "
+            f"({custom_key}) Custom  [Enter = Normal]: "
+        ).strip()
+        if choice == "":
+            choice = "1"
+        if choice in PRIORITY_PRESETS:
+            return PRIORITY_PRESETS[choice]
+        if choice == custom_key:
+            break
+        print(f"Please enter a number from 1 to {custom_key}!")
+
+    while True:
+        try:
+            weight = int(input("Price weight % (0-100, lead time gets the rest): "))
+        except ValueError:
+            print("Please enter a whole number from 0 to 100!")
+            continue
+        if 0 <= weight <= 100:
+            return "Custom", weight
+        print("Price weight must be between 0 and 100!")
+
+
+def _names(suppliers):
+    """'A' for one supplier, 'A, B (tie)' when more than one share the spot."""
+    text = ", ".join(suppliers)
+    return f"{text} (tie)" if len(suppliers) > 1 else text
+
+
 def get_custom_quotes():
     custom_quotes = []
     while True:
@@ -443,9 +606,9 @@ def get_custom_quotes():
 
 
 def main():
-    print("=" * 68)
-    print("🛒 SUPPLIER QUOTE COMPARISON TOOL (v1.4.1)")
-    print("=" * 68)
+    print("=" * LINE_WIDTH)
+    print(f"🛒 SUPPLIER QUOTE COMPARISON TOOL (v{__version__})")
+    print("=" * LINE_WIDTH)
 
     while True:
         while True:
@@ -478,18 +641,26 @@ def main():
                 print("Please enter the right quantity!")
                 continue
 
+            priority, price_weight = get_priority()
+            lead_weight = 100 - price_weight
+
             for quote in quotes:
                 quote["total_cost"] = calculate_total(quote, qty)
+            score_quotes(quotes, price_weight)
+            sorted_quotes = rank_by_score(quotes)
 
-            sorted_quotes = sorted(quotes, key=lambda q: q["total_cost"])
-
-            print("\n" + "=" * 68)
+            print("\n" + "=" * LINE_WIDTH)
             print(f"📊 QUOTATION COMPARISON SUMMARY (Requested Qty: {qty})")
-            print("=" * 68)
             print(
-                f"{'Rank':<6}{'Supplier':<15}{'Unit Price':<13}{'Delivery':<12}{'Days':<7}{'Total Cost'}"
+                f"   Priority: {priority} "
+                f"(Price {price_weight}% / Lead Time {lead_weight}%)"
             )
-            print("-" * 68)
+            print("=" * LINE_WIDTH)
+            print(
+                f"{'Rank':<6}{'Supplier':<15}{'Unit Price':<13}{'Delivery':<12}"
+                f"{'Days':<7}{'Score':<8}{'Total Cost'}"
+            )
+            print("-" * LINE_WIDTH)
 
             for index, q in enumerate(sorted_quotes, start=1):
                 print(
@@ -498,25 +669,43 @@ def main():
                     f"{q['unit_price']:<13.3f}"
                     f"{q['delivery_cost']:<12.3f}"
                     f"{q['lead_time_days']:<7}"
+                    f"{q['score']:<8.1f}"
                     f"{q['total_cost']:.3f} KWD"
                 )
 
+            best = sorted_quotes[0]
+            cheapest = min(quotes, key=lambda q: q["total_cost"])
             fastest = min(quotes, key=lambda q: q["lead_time_days"])
-            cheapest = sorted_quotes[0]
-            most_expensive = sorted_quotes[-1]
+            most_expensive = max(quotes, key=lambda q: q["total_cost"])
             savings = most_expensive["total_cost"] - cheapest["total_cost"]
 
-            print("-" * 68)
+            best_names = tied_with(sorted_quotes, "score", best["score"])
+            cheapest_names = tied_with(quotes, "total_cost", cheapest["total_cost"])
+            fastest_names = tied_with(
+                quotes, "lead_time_days", fastest["lead_time_days"]
+            )
+
+            print("-" * LINE_WIDTH)
             print(
-                f"💰 Best Price   : {cheapest['supplier']} ({cheapest['total_cost']:.3f} KWD)"
+                f"🏆 Best Overall : {_names(best_names)} "
+                f"(score {best['score']:.1f}, {priority} {price_weight}/{lead_weight})"
             )
             print(
-                f"⚡ Fastest Lead : {fastest['supplier']} ({fastest['lead_time_days']} day(s))"
+                f"💰 Best Price   : {_names(cheapest_names)} "
+                f"({cheapest['total_cost']:.3f} KWD)"
+            )
+            print(
+                f"⚡ Fastest Lead : {_names(fastest_names)} "
+                f"({fastest['lead_time_days']} day(s))"
             )
             print(
                 f"📉 Max Savings  : {savings:.3f} KWD (vs. {most_expensive['supplier']})"
             )
-            print("=" * 68 + "\n")
+            if len(best_names) > 1:
+                print(
+                    "   Equal scores are ranked by lower total cost, then fewer days."
+                )
+            print("=" * LINE_WIDTH + "\n")
 
             while True:
                 decision_make = (
@@ -528,7 +717,7 @@ def main():
                 )
 
                 if decision_make == "x":
-                    export_to_excel(sorted_quotes, qty)
+                    export_to_excel(sorted_quotes, qty, price_weight)
                     continue
                 elif decision_make in ("0", "m", "e"):
                     break
