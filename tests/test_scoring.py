@@ -114,3 +114,22 @@ def test_docstring_version_matches_version_constant():
     source = Path(sqc.__file__).read_text(encoding="utf-8")
     match = re.search(r"^Version: (\S+)$", source, re.MULTILINE)
     assert match and match.group(1) == sqc.__version__
+
+
+def ask(monkeypatch, answers):
+    replies = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
+    return sqc.get_priority()
+
+
+def test_priority_enter_means_normal(monkeypatch):
+    assert ask(monkeypatch, [""]) == ("Normal", 70)
+
+
+def test_priority_urgent(monkeypatch):
+    assert ask(monkeypatch, ["2"]) == ("Urgent", 40)
+
+
+def test_priority_custom_retries_until_valid(monkeypatch):
+    # bad menu choice, then custom with a word, an out-of-range number, a valid one
+    assert ask(monkeypatch, ["9", "3", "abc", "150", "55"]) == ("Custom", 55)

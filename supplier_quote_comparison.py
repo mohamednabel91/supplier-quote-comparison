@@ -38,6 +38,8 @@ PRIORITY_PRESETS = {
     "1": ("Normal", 70),
     "2": ("Urgent", 40),
 }
+SCORE_DECIMALS = 1
+LINE_WIDTH = 76
 
 TEMPLATE_HEADERS = [
     "Supplier",
@@ -91,11 +93,13 @@ def score_quotes(quotes, price_weight):
     days = [q["lead_time_days"] for q in quotes]
 
     for q in quotes:
-        q["cost_score"] = _scale(q["total_cost"], min(costs), max(costs))
-        q["speed_score"] = _scale(q["lead_time_days"], min(days), max(days))
-        q["score"] = (
-            q["cost_score"] * price_weight + q["speed_score"] * speed_weight
-        ) / 100
+        cost_score = _scale(q["total_cost"], min(costs), max(costs))
+        speed_score = _scale(q["lead_time_days"], min(days), max(days))
+        score = (cost_score * price_weight + speed_score * speed_weight) / 100
+        # Rounded once here, so ranking, ties and the printed table all agree
+        q["cost_score"] = round(cost_score, SCORE_DECIMALS)
+        q["speed_score"] = round(speed_score, SCORE_DECIMALS)
+        q["score"] = round(score, SCORE_DECIMALS)
     return quotes
 
 
@@ -103,7 +107,7 @@ def rank_by_score(quotes):
     """Highest score first. Equal scores go to the cheaper, then faster quote."""
     return sorted(
         quotes,
-        key=lambda q: (-round(q["score"], 6), q["total_cost"], q["lead_time_days"]),
+        key=lambda q: (-q["score"], q["total_cost"], q["lead_time_days"]),
     )
 
 
@@ -424,6 +428,44 @@ def get_excel_quotes():
         return quotes
 
 
+def get_priority():
+    """Ask how urgent the request is. Returns (priority name, price weight %)."""
+    presets = "  |  ".join(
+        f"({key}) {name} {weight}/{100 - weight}"
+        for key, (name, weight) in PRIORITY_PRESETS.items()
+    )
+    custom_key = str(len(PRIORITY_PRESETS) + 1)
+
+    while True:
+        choice = input(
+            f"\nRequest priority (price/lead time): {presets}  |  "
+            f"({custom_key}) Custom  [Enter = Normal]: "
+        ).strip()
+        if choice == "":
+            choice = "1"
+        if choice in PRIORITY_PRESETS:
+            return PRIORITY_PRESETS[choice]
+        if choice == custom_key:
+            break
+        print(f"Please enter a number from 1 to {custom_key}!")
+
+    while True:
+        try:
+            weight = int(input("Price weight % (0-100, lead time gets the rest): "))
+        except ValueError:
+            print("Please enter a whole number from 0 to 100!")
+            continue
+        if 0 <= weight <= 100:
+            return "Custom", weight
+        print("Price weight must be between 0 and 100!")
+
+
+def _names(suppliers):
+    """'A' for one supplier, 'A, B (tie)' when more than one share the spot."""
+    text = ", ".join(suppliers)
+    return f"{text} (tie)" if len(suppliers) > 1 else text
+
+
 def get_custom_quotes():
     custom_quotes = []
     while True:
@@ -490,9 +532,9 @@ def get_custom_quotes():
 
 
 def main():
-    print("=" * 68)
+    print("=" * LINE_WIDTH)
     print(f"🛒 SUPPLIER QUOTE COMPARISON TOOL (v{__version__})")
-    print("=" * 68)
+    print("=" * LINE_WIDTH)
 
     while True:
         while True:
@@ -525,18 +567,26 @@ def main():
                 print("Please enter the right quantity!")
                 continue
 
+            priority, price_weight = get_priority()
+            lead_weight = 100 - price_weight
+
             for quote in quotes:
                 quote["total_cost"] = calculate_total(quote, qty)
+            score_quotes(quotes, price_weight)
+            sorted_quotes = rank_by_score(quotes)
 
-            sorted_quotes = sorted(quotes, key=lambda q: q["total_cost"])
-
-            print("\n" + "=" * 68)
+            print("\n" + "=" * LINE_WIDTH)
             print(f"📊 QUOTATION COMPARISON SUMMARY (Requested Qty: {qty})")
-            print("=" * 68)
             print(
-                f"{'Rank':<6}{'Supplier':<15}{'Unit Price':<13}{'Delivery':<12}{'Days':<7}{'Total Cost'}"
+                f"   Priority: {priority} "
+                f"(Price {price_weight}% / Lead Time {lead_weight}%)"
             )
-            print("-" * 68)
+            print("=" * LINE_WIDTH)
+            print(
+                f"{'Rank':<6}{'Supplier':<15}{'Unit Price':<13}{'Delivery':<12}"
+                f"{'Days':<7}{'Score':<8}{'Total Cost'}"
+            )
+            print("-" * LINE_WIDTH)
 
             for index, q in enumerate(sorted_quotes, start=1):
                 print(
@@ -545,25 +595,43 @@ def main():
                     f"{q['unit_price']:<13.3f}"
                     f"{q['delivery_cost']:<12.3f}"
                     f"{q['lead_time_days']:<7}"
+                    f"{q['score']:<8.1f}"
                     f"{q['total_cost']:.3f} KWD"
                 )
 
+            best = sorted_quotes[0]
+            cheapest = min(quotes, key=lambda q: q["total_cost"])
             fastest = min(quotes, key=lambda q: q["lead_time_days"])
-            cheapest = sorted_quotes[0]
-            most_expensive = sorted_quotes[-1]
+            most_expensive = max(quotes, key=lambda q: q["total_cost"])
             savings = most_expensive["total_cost"] - cheapest["total_cost"]
 
-            print("-" * 68)
+            best_names = tied_with(sorted_quotes, "score", best["score"])
+            cheapest_names = tied_with(quotes, "total_cost", cheapest["total_cost"])
+            fastest_names = tied_with(
+                quotes, "lead_time_days", fastest["lead_time_days"]
+            )
+
+            print("-" * LINE_WIDTH)
             print(
-                f"💰 Best Price   : {cheapest['supplier']} ({cheapest['total_cost']:.3f} KWD)"
+                f"🏆 Best Overall : {_names(best_names)} "
+                f"(score {best['score']:.1f}, {priority} {price_weight}/{lead_weight})"
             )
             print(
-                f"⚡ Fastest Lead : {fastest['supplier']} ({fastest['lead_time_days']} day(s))"
+                f"💰 Best Price   : {_names(cheapest_names)} "
+                f"({cheapest['total_cost']:.3f} KWD)"
+            )
+            print(
+                f"⚡ Fastest Lead : {_names(fastest_names)} "
+                f"({fastest['lead_time_days']} day(s))"
             )
             print(
                 f"📉 Max Savings  : {savings:.3f} KWD (vs. {most_expensive['supplier']})"
             )
-            print("=" * 68 + "\n")
+            if len(best_names) > 1:
+                print(
+                    "   Equal scores are ranked by lower total cost, then fewer days."
+                )
+            print("=" * LINE_WIDTH + "\n")
 
             while True:
                 decision_make = (
