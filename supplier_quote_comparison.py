@@ -27,7 +27,6 @@ from typing import Literal
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
-from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -116,18 +115,45 @@ def tied_with(quotes, key, value):
     return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
 
 
-def export_to_excel(sorted_quotes, qty):
+def export_to_excel(sorted_quotes, qty, price_weight=70):
     wb = Workbook()
     ws = wb.active
     assert ws is not None
     ws.title = "Supplier Quotes"
+    bold = Font(bold=True)
 
     ws["A1"] = "Supplier Quote Comparison Report"
     ws["A1"].font = Font(size=14, bold=True)
 
+    # Inputs: change the quantity or the price weight and everything below updates
     ws["A2"] = "Requested Quantity"
-    ws["A2"].font = Font(bold=True)
     ws["B2"] = qty
+    ws["A3"] = "Priority"
+    # The label follows B4, so it stays right if the weight is edited later
+    label = '"Custom"'
+    for name, weight in reversed(list(PRIORITY_PRESETS.values())):
+        label = f'IF($B$4={weight},"{name}",{label})'
+    ws["B3"] = f"={label}"
+    ws["A4"] = "Price Weight %"
+    ws["B4"] = price_weight
+    ws["A5"] = "Lead Time Weight %"
+    ws["B5"] = "=100-B4"
+    for row in range(2, 6):
+        ws.cell(row=row, column=1).font = bold
+    ws["C4"] = "Edit B2 or B4 to recalculate"
+    ws["C4"].font = Font(italic=True, color="808080")
+
+    weight_rule = DataValidation(
+        type="whole",
+        operator="between",
+        formula1="0",
+        formula2="100",
+        showErrorMessage=True,
+        errorTitle="Invalid value",
+        error="Price weight must be a whole number from 0 to 100.",
+    )
+    weight_rule.add("B4")
+    ws.add_data_validation(weight_rule)
 
     headers = [
         "Rank",
@@ -136,60 +162,76 @@ def export_to_excel(sorted_quotes, qty):
         "Delivery Cost",
         "Lead Time (Days)",
         "Total Cost",
+        "Cost Score",
+        "Speed Score",
+        "Score",
     ]
-
-    header_font = Font(bold=True)
-
+    header_row = 7
     for col, header in enumerate(headers, start=1):
-        cell = ws.cell(row=4, column=col, value=header)
-        cell.font = header_font
+        ws.cell(row=header_row, column=col, value=header).font = bold
 
-    start_row = 5
-    for rank, quote in enumerate(sorted_quotes, start=1):
-        row = start_row + rank - 1
+    start_row = header_row + 1
+    end_row = start_row + len(sorted_quotes) - 1
+    costs = f"$F${start_row}:$F${end_row}"
+    days = f"$E${start_row}:$E${end_row}"
+    scores = f"$I${start_row}:$I${end_row}"
 
-        ws.cell(row=row, column=1, value=rank)
+    for offset, quote in enumerate(sorted_quotes):
+        row = start_row + offset
+
+        ws.cell(row=row, column=1, value=f"=RANK(I{row},{scores},0)")
         supplier_cell = ws.cell(row=row, column=2, value=quote["supplier"])
         supplier_cell.data_type = "s"  # keep names starting with "=" as text
         ws.cell(row=row, column=3, value=quote["unit_price"])
         ws.cell(row=row, column=4, value=quote["delivery_cost"])
         ws.cell(row=row, column=5, value=quote["lead_time_days"])
-
         ws.cell(row=row, column=6, value=f"=(C{row}*$B$2)+D{row}")
+        # Same 0-100 scale as the terminal: best value gets 100, worst gets 0
+        ws.cell(
+            row=row,
+            column=7,
+            value=f"=IF(MAX({costs})=MIN({costs}),100,"
+            f"(MAX({costs})-F{row})/(MAX({costs})-MIN({costs}))*100)",
+        )
+        ws.cell(
+            row=row,
+            column=8,
+            value=f"=IF(MAX({days})=MIN({days}),100,"
+            f"(MAX({days})-E{row})/(MAX({days})-MIN({days}))*100)",
+        )
+        ws.cell(row=row, column=9, value=f"=ROUND((G{row}*$B$4+H{row}*$B$5)/100,1)")
 
-    end_row = start_row + len(sorted_quotes) - 1
+        for col in (3, 4, 6):
+            ws.cell(row=row, column=col).number_format = "0.000"
+        for col in (7, 8, 9):
+            ws.cell(row=row, column=col).number_format = "0.0"
 
-    lowest_row = end_row + 2
-    ws.cell(row=lowest_row, column=2, value="Lowest Total Cost").font = Font(bold=True)
-    ws.cell(
-        row=lowest_row, column=6, value=f"=MIN(F{start_row}:F{end_row})"
-    ).font = Font(bold=True)
+    summary_row = end_row + 2
+    summary = [
+        (
+            "Best Overall",
+            f"=INDEX($B${start_row}:$B${end_row},MATCH(MAX({scores}),{scores},0))",
+            None,
+        ),
+        ("Lowest Total Cost", f"=MIN({costs})", "0.000"),
+        ("Max Savings vs. Highest", f"=MAX({costs})-MIN({costs})", "0.000"),
+    ]
+    for offset, (label, formula, number_format) in enumerate(summary):
+        row = summary_row + offset
+        ws.cell(row=row, column=2, value=label).font = bold
+        cell = ws.cell(row=row, column=6, value=formula)
+        cell.font = bold
+        if number_format:
+            cell.number_format = number_format
 
-    savings_row = lowest_row + 1
-    ws.cell(row=savings_row, column=2, value="Max Savings vs. Highest").font = Font(
-        bold=True
-    )
-    ws.cell(
-        row=savings_row,
-        column=6,
-        value=f"=MAX(F{start_row}:F{end_row})-MIN(F{start_row}:F{end_row})",
-    ).font = Font(bold=True)
-
-    for column in ws.columns:
-        max_length = 0
-        column_index = column[0].column
-        if column_index is None:
-            continue
-        column_letter = get_column_letter(column_index)
-
-        for cell in column:
-            try:
-                if cell.value is not None:
-                    max_length = max(max_length, len(str(cell.value)))
-            except (TypeError, AttributeError):
-                pass
-
-        ws.column_dimensions[column_letter].width = min(max_length + 3, 30)
+    longest_name = max(len(q["supplier"]) for q in sorted_quotes)
+    widths = {"A": 20, "B": min(max(24, longest_name + 3), 40)}
+    for letter in "CDEFGHI":
+        widths[letter] = 14
+    widths["E"] = 17
+    for letter, width in widths.items():
+        ws.column_dimensions[letter].width = width
+    ws.freeze_panes = ws.cell(row=start_row, column=1)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"quote_comparison_{timestamp}.xlsx"
@@ -198,6 +240,7 @@ def export_to_excel(sorted_quotes, qty):
     open_workbook(filename)
 
     print(f"\n✅ Excel report saved: {filename}")
+    return filename
 
 
 def open_workbook(filename):
@@ -643,7 +686,7 @@ def main():
                 )
 
                 if decision_make == "x":
-                    export_to_excel(sorted_quotes, qty)
+                    export_to_excel(sorted_quotes, qty, price_weight)
                     continue
                 elif decision_make in ("0", "m", "e"):
                     break
