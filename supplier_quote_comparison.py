@@ -31,6 +31,14 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
+__version__ = "1.4.1"
+
+# Request priority presets: (name, price weight %). Lead time gets the rest.
+PRIORITY_PRESETS = {
+    "1": ("Normal", 70),
+    "2": ("Urgent", 40),
+}
+
 TEMPLATE_HEADERS = [
     "Supplier",
     "Unit Price (KWD)",
@@ -63,6 +71,45 @@ sample_quotes = [
 
 def calculate_total(quote, qty):
     return (quote["unit_price"] * qty) + quote["delivery_cost"]
+
+
+def _scale(value, best, worst):
+    """Turn a value into 0-100, where the best value gets 100."""
+    if math.isclose(best, worst):
+        return 100.0  # everyone is equal on this point
+    return (worst - value) / (worst - best) * 100
+
+
+def score_quotes(quotes, price_weight):
+    """Add cost_score, speed_score and score (all 0-100) to each quote.
+
+    Needs total_cost on every quote. price_weight is a percentage (0-100),
+    and lead time gets the rest. Lower cost and fewer days score higher.
+    """
+    speed_weight = 100 - price_weight
+    costs = [q["total_cost"] for q in quotes]
+    days = [q["lead_time_days"] for q in quotes]
+
+    for q in quotes:
+        q["cost_score"] = _scale(q["total_cost"], min(costs), max(costs))
+        q["speed_score"] = _scale(q["lead_time_days"], min(days), max(days))
+        q["score"] = (
+            q["cost_score"] * price_weight + q["speed_score"] * speed_weight
+        ) / 100
+    return quotes
+
+
+def rank_by_score(quotes):
+    """Highest score first. Equal scores go to the cheaper, then faster quote."""
+    return sorted(
+        quotes,
+        key=lambda q: (-round(q["score"], 6), q["total_cost"], q["lead_time_days"]),
+    )
+
+
+def tied_with(quotes, key, value):
+    """Return the suppliers whose quote[key] equals value."""
+    return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
 
 
 def export_to_excel(sorted_quotes, qty):
@@ -444,7 +491,7 @@ def get_custom_quotes():
 
 def main():
     print("=" * 68)
-    print("🛒 SUPPLIER QUOTE COMPARISON TOOL (v1.4.1)")
+    print(f"🛒 SUPPLIER QUOTE COMPARISON TOOL (v{__version__})")
     print("=" * 68)
 
     while True:
