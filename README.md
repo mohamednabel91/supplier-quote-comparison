@@ -134,10 +134,12 @@ Input:
 Supplier A
 Unit Price: 2.500
 Delivery: 5.000
+Lead Time: 3 days
 
 Supplier B
 Unit Price: 2.400
 Delivery: 10.000
+Lead Time: 1 day
 
 Quantity: 500
 ```
@@ -147,12 +149,14 @@ Output:
 ```text
 Best Price   : Supplier B
 Fastest Lead : Supplier B
-Max Savings  : 90.000 KWD
+Max Savings  : 45.000 KWD
 ```
 
 ---
 
 ## Installation
+
+Requires Python 3.10 or newer.
 
 Clone the repository:
 
@@ -191,6 +195,13 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.4.1
+
+- Blank cells in the Excel template no longer count as invalid, so an empty delivery cost (free delivery) is accepted
+- Removed unused code from the main menu loop
+- Fixed the README example: added lead times and corrected Max Savings to 45.000 KWD
+- Added the minimum Python version (3.10) to the installation steps
 
 ### v1.4.0
 

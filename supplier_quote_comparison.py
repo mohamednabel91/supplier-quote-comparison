@@ -16,13 +16,14 @@ Evaluates and ranks supplier quotations based on total landed cost
 cost-effective and fastest delivery options.
 
 Author: Mohamed Nabel
-Version: 1.4.0
+Version: 1.4.1
 """
 
 import math
 import os
 import zipfile
 from datetime import datetime
+from typing import Literal
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
@@ -177,7 +178,15 @@ def create_template(folder="."):
 
     # Catch typing mistakes inside Excel before the file comes back
     last = TEMPLATE_ROWS + 1
-    rules = [
+    rules: list[
+        tuple[
+            Literal["decimal", "whole"],
+            Literal["greaterThan", "greaterThanOrEqual"],
+            str,
+            str,
+            str,
+        ]
+    ] = [
         (
             "decimal",
             "greaterThan",
@@ -205,6 +214,7 @@ def create_template(folder="."):
             type=kind,
             operator=operator,
             formula1=limit,
+            allow_blank=True,  # empty delivery cost means free delivery
             showErrorMessage=True,
             errorTitle="Invalid value",
             error=message,
@@ -302,6 +312,7 @@ def read_quotes_from_excel(filename):
             errors.append(f"Row {row_number}: " + ", ".join(row_errors))
             continue
 
+        assert lead_days is not None
         key = name.lower()
         if key in seen:
             warnings.append(f"Row {row_number}: '{name}' is also in row {seen[key]}")
@@ -433,7 +444,7 @@ def get_custom_quotes():
 
 def main():
     print("=" * 68)
-    print("🛒 SUPPLIER QUOTE COMPARISON TOOL (v1.4.0)")
+    print("🛒 SUPPLIER QUOTE COMPARISON TOOL (v1.4.1)")
     print("=" * 68)
 
     while True:
@@ -507,7 +518,6 @@ def main():
             )
             print("=" * 68 + "\n")
 
-            change_suppliers = False
             while True:
                 decision_make = (
                     input(
@@ -529,11 +539,7 @@ def main():
                 print("👋 Thanks for using my app! 🎉")
                 raise SystemExit
             elif decision_make == "m":
-                change_suppliers = True
-                break
-
-            if change_suppliers:
-                break
+                break  # leave the quantity loop and go back to supplier selection
 
 
 if __name__ == "__main__":
