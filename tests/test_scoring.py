@@ -143,3 +143,26 @@ def test_priority_urgent(monkeypatch):
 def test_priority_custom_retries_until_valid(monkeypatch):
     # bad menu choice, then custom with a word, an out-of-range number, a valid one
     assert ask(monkeypatch, ["9", "3", "abc", "150", "55"]) == ("Custom", 55)
+
+
+@pytest.mark.parametrize("end_input", [EOFError, KeyboardInterrupt])
+@pytest.mark.parametrize("answers", [(), ("1", "500")], ids=["menu", "priority"])
+def test_cli_exits_cleanly_on_end_of_input(monkeypatch, capsys, answers, end_input):
+    replies = iter(answers)
+
+    def answer(prompt):
+        reply = next(replies, None)
+        if reply is None:
+            assert ("Request priority" if answers else "Choose mode") in prompt
+            raise end_input
+        return reply
+
+    monkeypatch.setattr("builtins.input", answer)
+
+    with pytest.raises(SystemExit) as exit_info:
+        sqc.main()
+
+    output = capsys.readouterr()
+    assert exit_info.value.code == 0
+    assert output.out.endswith("\nExiting.\n")
+    assert output.err == ""

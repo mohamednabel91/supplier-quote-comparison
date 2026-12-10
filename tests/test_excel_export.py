@@ -9,7 +9,14 @@
 
 """Tests the Excel report layout, formulas, and weight inputs."""
 
-from openpyxl import load_workbook
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import Mock
+
+import pytest
+from openpyxl import Workbook, load_workbook
 
 import supplier_quote_comparison as sqc
 
@@ -40,9 +47,19 @@ def test_report_has_weight_inputs(tmp_path, monkeypatch):
     assert ws["B4"].value == 40
     assert ws["B5"].value == "=100-B4"
     assert ws["B3"].value == ('=IF($B$4=70,"Normal",IF($B$4=40,"Urgent","Custom"))')
-    rule = ws.data_validations.dataValidation[0]
-    assert str(rule.sqref) == "B4"
-    assert (rule.formula1, rule.formula2) == ("0", "100")
+    rules = {str(rule.sqref): rule for rule in ws.data_validations.dataValidation}
+    quantity = rules["B2"]
+    assert (quantity.type, quantity.operator, quantity.formula1) == (
+        "whole",
+        "greaterThanOrEqual",
+        "1",
+    )
+    assert quantity.errorStyle == "stop"
+    assert quantity.showErrorMessage and not quantity.allowBlank
+    weight = rules["B4"]
+    assert (weight.type, weight.operator) == ("whole", "between")
+    assert (weight.formula1, weight.formula2) == ("0", "100")
+    assert weight.showErrorMessage
 
 
 def test_rows_follow_score_order_with_live_formulas(tmp_path, monkeypatch):
@@ -87,3 +104,120 @@ def test_report_formatting(tmp_path, monkeypatch):
     highlights = list(ws.conditional_formatting)
     assert [str(cf.sqref) for cf in highlights] == ["A8:I9"]
     assert highlights[0].rules[0].formula == ["$I8=MAX($I$8:$I$9)"]
+
+
+@pytest.mark.parametrize("kind", ["comparison", "template"])
+def test_same_second_concurrent_saves_preserve_existing_workbooks(
+    tmp_path, monkeypatch, kind
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sqc, "open_workbook", lambda filename: None)
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 10, 18)
+    monkeypatch.setattr(sqc, "datetime", clock)
+
+    def save(variant):
+        if kind == "template":
+            return sqc.create_template(tmp_path)
+        return sqc.export_to_excel(sqc.sample_quotes, variant)
+
+    first = Path(save(100))
+    first_book = load_workbook(first)
+    first_book.active["A20"] = "Keep this edit"
+    first_book.save(first)
+    first_bytes = first.read_bytes()
+
+    # Both saves reach Workbook.save before either finishes writing.
+    writing = Barrier(2)
+    original_save = Workbook.save
+
+    def save_together(book, stream):
+        writing.wait(timeout=5)
+        original_save(book, stream)
+
+    monkeypatch.setattr(Workbook, "save", save_together)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        paths = list(pool.map(save, (200, 300)))
+
+    assert first.name == f"quote_{kind}_20261210_180000.xlsx"
+    assert first.read_bytes() == first_bytes
+    assert {Path(path).name for path in paths} == {
+        f"quote_{kind}_20261210_180000_1.xlsx",
+        f"quote_{kind}_20261210_180000_2.xlsx",
+    }
+    sheets = [load_workbook(path).active for path in paths]
+    if kind == "template":
+        assert all(Path(path).parent == tmp_path for path in paths)
+        assert all(sheet.title == "Quotes" and sheet.max_row == 1 for sheet in sheets)
+    else:
+        assert [sheet["B2"].value for sheet in sheets] == [200, 300]
+
+
+def test_cli_can_retry_report_save_without_recalculating(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    opener = Mock()
+    rank = Mock(wraps=sqc.rank_by_score)
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 10, 18)
+    monkeypatch.setattr(sqc, "datetime", clock)
+    replies = iter(("1", "500", "", "x", "x", "e"))
+    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(sqc, "rank_by_score", rank)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
+    original_save = Workbook.save
+    attempts = []
+
+    def fail_once(book, stream):
+        attempts.append(Path(stream.name))
+        if len(attempts) == 1:
+            stream.write(b"incomplete")
+            raise PermissionError("access denied")
+        original_save(book, stream)
+
+    monkeypatch.setattr(Workbook, "save", fail_once)
+    with pytest.raises(SystemExit) as exit_info:
+        sqc.main()
+
+    output = capsys.readouterr()
+    assert exit_info.value.code in (None, 0)
+    assert attempts == [Path("quote_comparison_20261210_180000.xlsx")] * 2
+    assert f"Could not save '{attempts[0]}'" in output.out
+    assert "access denied" in output.out and "Check folder permissions" in output.out
+    assert output.out.count("Excel report saved:") == 1
+    assert list(tmp_path.glob("*.xlsx")) == [tmp_path / attempts[1]]
+    opener.assert_called_once_with(str(attempts[1]))
+    rank.assert_called_once()
+    assert load_workbook(attempts[1]).active["B2"].value == 500
+
+
+@pytest.mark.parametrize(
+    "replies, pattern",
+    [(("1", "500", "", "x"), "quote_comparison_"), (("3",), "quote_template_")],
+    ids=["report", "template"],
+)
+def test_ctrl_c_during_save_removes_partial_workbook(
+    tmp_path, monkeypatch, capsys, replies, pattern
+):
+    monkeypatch.chdir(tmp_path)
+    opener = Mock()
+    answers = iter(replies)
+    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+
+    def interrupt_save(book, stream):
+        assert Path(stream.name).name.startswith(pattern)
+        stream.write(b"incomplete")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Workbook, "save", interrupt_save)
+    with pytest.raises(SystemExit) as exit_info:
+        sqc.main()
+
+    output = capsys.readouterr()
+    assert exit_info.value.code == 0
+    assert output.out.endswith("\nExiting.\n")
+    assert "Excel report saved:" not in output.out
+    assert "Template created:" not in output.out
+    assert output.err == ""
+    assert list(tmp_path.iterdir()) == []
+    opener.assert_not_called()

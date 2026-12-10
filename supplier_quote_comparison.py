@@ -16,13 +16,15 @@ landed cost (unit price * quantity + delivery cost) and lead time, and
 highlights the best overall, cheapest, and fastest options.
 
 Author: Mohamed Nabel
-Version: 1.5.0
+Version: 1.5.1
 """
 
 import math
 import os
 import zipfile
 from datetime import datetime
+from itertools import count
+from pathlib import Path
 from typing import Literal
 
 from openpyxl import Workbook, load_workbook
@@ -31,7 +33,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
-__version__ = "1.5.0"
+__version__ = "1.5.1"
 
 # Request priority presets: (name, price weight %). Lead time gets the rest.
 PRIORITY_PRESETS = {
@@ -131,6 +133,33 @@ def tied_with(quotes, key, value):
     return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
 
 
+def _save_workbook(workbook, filename):
+    """Save to a new file, reserving its name before writing any workbook data."""
+    base = Path(filename)
+    for suffix in count():
+        path = base.with_stem(f"{base.stem}_{suffix}") if suffix else base
+        try:
+            try:
+                stream = path.open("xb")
+            except FileExistsError:
+                continue
+            try:
+                with stream:
+                    workbook.save(stream)
+            except BaseException:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    print(f"Could not remove incomplete file '{path}': {cleanup_error}")
+                raise
+        except OSError as error:
+            raise OSError(
+                f"Could not save '{path}': {error}. "
+                "Check folder permissions and free disk space, then try again."
+            ) from error
+        return str(path)
+
+
 def export_to_excel(sorted_quotes, qty, price_weight=70):
     wb = Workbook()
     ws = wb.active
@@ -159,6 +188,19 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
         ws.cell(row=row, column=2).alignment = Alignment(horizontal="left")
     ws["C4"] = "Edit B2 or B4 to recalculate"
     ws["C4"].font = Font(italic=True, color="808080")
+
+    quantity_rule = DataValidation(
+        type="whole",
+        operator="greaterThanOrEqual",
+        formula1="1",
+        allow_blank=False,
+        errorStyle="stop",
+        showErrorMessage=True,
+        errorTitle="Invalid quantity",
+        error="Quantity must be a whole number of 1 or more.",
+    )
+    quantity_rule.add("B2")
+    ws.add_data_validation(quantity_rule)
 
     weight_rule = DataValidation(
         type="whole",
@@ -265,9 +307,7 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     ws.freeze_panes = ws.cell(row=start_row, column=1)
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"quote_comparison_{timestamp}.xlsx"
-
-    wb.save(filename)
+    filename = _save_workbook(wb, f"quote_comparison_{timestamp}.xlsx")
     open_workbook(filename)
 
     print(f"\n✅ Excel report saved: {filename}")
@@ -364,9 +404,7 @@ def create_template(folder="."):
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     name = f"quote_template_{timestamp}.xlsx"
-    filename = name if str(folder) in (".", "") else os.path.join(folder, name)
-    wb.save(filename)
-    return filename
+    return _save_workbook(wb, Path(folder) / name)
 
 
 def _to_number(value):
@@ -388,6 +426,12 @@ def read_quotes_from_excel(filename):
     Returns (quotes, errors, warnings). If errors is not empty, quotes
     should not be used.
     """
+    quotes, errors, warnings, _ = _read_quotes_from_excel(filename)
+    return quotes, errors, warnings
+
+
+def _read_quotes_from_excel(filename):
+    """Also tell the CLI when the workbook must be recalculated before retrying."""
     wb = load_workbook(filename, data_only=True)
     ws = wb["Quotes"] if "Quotes" in wb.sheetnames else wb.active
     assert ws is not None
@@ -401,14 +445,39 @@ def read_quotes_from_excel(filename):
             [],
             ["This file doesn't match the template (check the headers in row 1)."],
             [],
+            False,
         )
 
     quotes, errors, warnings = [], [], []
     seen = {}
+    formula_sheet = None
+    needs_recalculation = False
     for row_number, row in enumerate(
         ws.iter_rows(min_row=2, max_col=4, values_only=True), start=2
     ):
-        name, price, delivery, lead = (list(row) + [None] * 4)[:4]
+        name, price, delivery, lead = row
+        missing_columns = [
+            column for column, value in enumerate(row[1:], start=2) if value is None
+        ]
+        if missing_columns:
+            if formula_sheet is None:
+                formula_book = load_workbook(filename, data_only=False)
+                formula_sheet = formula_book[ws.title]
+            missing_formulas = [
+                cell
+                for column in missing_columns
+                if (cell := formula_sheet.cell(row_number, column)).data_type == "f"
+            ]
+            if missing_formulas:
+                needs_recalculation = True
+                for cell in missing_formulas:
+                    errors.append(
+                        f"Row {row_number}, column {cell.column_letter} "
+                        f"({TEMPLATE_HEADERS[cell.column - 1]}): formula has no saved "
+                        "result. Recalculate and save in Excel."
+                    )
+                continue
+
         if all(
             v is None or str(v).strip() == "" for v in (name, price, delivery, lead)
         ):
@@ -455,7 +524,7 @@ def read_quotes_from_excel(filename):
 
     if not errors and len(quotes) < 2:
         errors.append(f"Found {len(quotes)} supplier(s). At least 2 are needed.")
-    return quotes, errors, warnings
+    return quotes, errors, warnings, needs_recalculation
 
 
 def get_excel_quotes():
@@ -463,7 +532,11 @@ def get_excel_quotes():
 
     Returns the quotes, or None if the user goes back to the menu.
     """
-    filename = create_template()
+    try:
+        filename = create_template()
+    except OSError as error:
+        print(f"\n{error}")
+        return None
     print(f"\n📄 Template created: {filename}")
     open_workbook(filename)
 
@@ -479,7 +552,9 @@ def get_excel_quotes():
             return None
 
         try:
-            quotes, errors, warnings = read_quotes_from_excel(filename)
+            quotes, errors, warnings, needs_recalculation = _read_quotes_from_excel(
+                filename
+            )
         except FileNotFoundError:
             print(f"❌ {filename} was not found. Was it moved or renamed?")
             continue
@@ -491,9 +566,16 @@ def get_excel_quotes():
             continue
 
         if errors:
-            print("\n❌ Please fix these rows, save, and press Enter again:")
+            if needs_recalculation:
+                print(
+                    "\nCannot compare quotes until the workbook has been recalculated."
+                )
+            else:
+                print("\n❌ Please fix these rows, save, and press Enter again:")
             for error in errors:
                 print(f"   - {error}")
+            if needs_recalculation:
+                print("Save the same workbook, then press Enter to retry (b = back).")
             continue
 
         for warning in warnings:
@@ -606,6 +688,14 @@ def get_custom_quotes():
 
 
 def main():
+    try:
+        _run_cli()
+    except (EOFError, KeyboardInterrupt):
+        print("\nExiting.")
+        raise SystemExit(0) from None
+
+
+def _run_cli():
     print("=" * LINE_WIDTH)
     print(f"🛒 SUPPLIER QUOTE COMPARISON TOOL (v{__version__})")
     print("=" * LINE_WIDTH)
@@ -717,7 +807,10 @@ def main():
                 )
 
                 if decision_make == "x":
-                    export_to_excel(sorted_quotes, qty, price_weight)
+                    try:
+                        export_to_excel(sorted_quotes, qty, price_weight)
+                    except OSError as error:
+                        print(f"\n{error}")
                     continue
                 elif decision_make in ("0", "m", "e"):
                     break

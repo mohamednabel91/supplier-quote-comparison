@@ -97,6 +97,8 @@ When two suppliers share the top spot, the summary marks it as a tie. Equal scor
 
 ![Excel report with weighted scores](screenshots/weighted_excel_report.png)
 
+Type a whole number of 1 or more in `B2` to change the quantity. Clearing the cell or pasting into it can bypass Excel's validation. Enter a valid quantity before using the recalculated results.
+
 ---
 
 ## Excel Import (v1.4.0)
@@ -129,6 +131,8 @@ The template has number checks built in (price above 0, delivery 0 or more, whol
 ```
 
 Type `b` at the prompt to go back to the main menu.
+
+If a numeric cell contains a formula without a saved result, the tool identifies the row and column and waits on the import screen. Recalculate in Excel, save the same workbook, then press Enter to read it again. Press `b` to return to mode selection.
 
 ---
 
@@ -246,6 +250,13 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.5.1
+
+- Exit cleanly on Ctrl+C or end of input.
+- Save reports and templates to separate files and allow retries after write failures.
+- Validate the report quantity in `B2` when typed directly.
+- Pause Excel comparisons until formula results are saved, then retry with the same workbook.
 
 ### v1.5.0
 
