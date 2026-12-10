@@ -69,18 +69,22 @@ def test_rows_follow_score_order_with_live_formulas(tmp_path, monkeypatch):
     assert headers == [
         "Rank",
         "Supplier",
+        "Currency",
         "Unit Price",
         "Delivery Cost",
+        "Rate to KWD",
         "Lead Time (Days)",
-        "Total Cost",
+        "Total Cost (KWD)",
         "Cost Score",
         "Speed Score",
         "Score",
     ]
     assert [ws["B8"].value, ws["B9"].value] == ["Y", "X"]  # urgent: Y first
-    assert ws["A8"].value == "=RANK(I8,$I$8:$I$9,0)"
-    assert ws["F8"].value == "=(C8*$B$2)+D8"
-    assert ws["I8"].value == "=ROUND((G8*$B$4+H8*$B$5)/100,1)"
+    assert ws["A8"].value == "=RANK(K8,$K$8:$K$9,0)"
+    assert ws["C8"].value == "KWD"
+    assert ws["F8"].value == "=VLOOKUP(C8,'Exchange Rates'!$A$2:$B$2,2,FALSE)"
+    assert ws["H8"].value == "=((D8*$B$2)+E8)*F8"
+    assert ws["K8"].value == "=ROUND((I8*$B$4+J8*$B$5)/100,1)"
 
 
 def test_summary_rows(tmp_path, monkeypatch):
@@ -88,10 +92,10 @@ def test_summary_rows(tmp_path, monkeypatch):
 
     assert [ws.cell(row=r, column=2).value for r in (11, 12, 13)] == [
         "Best Overall",
-        "Lowest Total Cost",
-        "Max Savings vs. Highest",
+        "Lowest Total Cost (KWD)",
+        "Max Savings vs. Highest (KWD)",
     ]
-    assert ws["F11"].value == "=INDEX($B$8:$B$9,MATCH(MAX($I$8:$I$9),$I$8:$I$9,0))"
+    assert ws["H11"].value == "=INDEX($B$8:$B$9,MATCH(MAX($K$8:$K$9),$K$8:$K$9,0))"
 
 
 def test_report_formatting(tmp_path, monkeypatch):
@@ -102,8 +106,8 @@ def test_report_formatting(tmp_path, monkeypatch):
     assert ws["A8"].alignment.horizontal == "center"
 
     highlights = list(ws.conditional_formatting)
-    assert [str(cf.sqref) for cf in highlights] == ["A8:I9"]
-    assert highlights[0].rules[0].formula == ["$I8=MAX($I$8:$I$9)"]
+    assert [str(cf.sqref) for cf in highlights] == ["A8:K9"]
+    assert highlights[0].rules[0].formula == ["$K8=MAX($K$8:$K$9)"]
 
 
 @pytest.mark.parametrize("kind", ["comparison", "template"])

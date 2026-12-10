@@ -13,14 +13,16 @@ Supplier Quote Comparison CLI Tool
 
 Evaluates and ranks supplier quotations by a weighted score of total
 landed cost (unit price * quantity + delivery cost) and lead time, and
-highlights the best overall, cheapest, and fastest options.
+highlights the best overall, cheapest, and fastest options. Quotes can be
+in any currency; totals are converted to KWD with rates the user enters.
 
 Author: Mohamed Nabel
-Version: 1.5.1
+Version: 1.6.0
 """
 
 import math
 import os
+import re
 import zipfile
 from datetime import datetime
 from itertools import count
@@ -33,7 +35,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
-__version__ = "1.5.1"
+__version__ = "1.6.0"
 
 # Request priority presets: (name, price weight %). Lead time gets the rest.
 PRIORITY_PRESETS = {
@@ -45,13 +47,38 @@ HEADER_COLOR = "DDEBF7"  # light blue, shared by the template and the report
 BEST_COLOR = "C6EFCE"  # light green for the top-scoring supplier
 LINE_WIDTH = 76
 
+BASE_CURRENCY = "KWD"  # every total, score and saving is compared in this currency
+# Offered in the template's Currency list; any other 3-letter code is accepted too
+COMMON_CURRENCIES = [
+    "KWD",
+    "USD",
+    "EUR",
+    "GBP",
+    "SAR",
+    "AED",
+    "QAR",
+    "BHD",
+    "OMR",
+    "CNY",
+]
+RATE_DECIMALS = 4
+
 TEMPLATE_HEADERS = [
+    "Supplier",
+    "Unit Price",
+    "Delivery Cost",
+    "Lead Time (Days)",
+    "Currency",
+]
+# Templates from v1.4 and v1.5 had no Currency column and were always in KWD
+LEGACY_TEMPLATE_HEADERS = [
     "Supplier",
     "Unit Price (KWD)",
     "Delivery Cost (KWD)",
     "Lead Time (Days)",
 ]
 TEMPLATE_ROWS = 200  # rows that get number validation in the template
+RATES_SHEET = "Exchange Rates"
 
 # Five suppliers with different trade-offs, so Normal and Urgent pick different winners
 sample_quotes = [
@@ -89,7 +116,45 @@ sample_quotes = [
 
 
 def calculate_total(quote, qty):
-    return (quote["unit_price"] * qty) + quote["delivery_cost"]
+    """Total landed cost in KWD. Quotes without a rate are already in KWD."""
+    return ((quote["unit_price"] * qty) + quote["delivery_cost"]) * quote.get(
+        "rate", 1.0
+    )
+
+
+def normalize_currency(value):
+    """Return a 3-letter upper-case code, KWD for blank, or None if invalid."""
+    code = "" if value is None else str(value).strip().upper()
+    if not code:
+        return BASE_CURRENCY
+    return code if re.fullmatch(r"[A-Z]{3}", code) else None
+
+
+def currencies_in(quotes):
+    """Currencies used by the quotes, base currency first, then A-Z."""
+    codes = {q.get("currency", BASE_CURRENCY) for q in quotes}
+    return sorted(codes, key=lambda code: (code != BASE_CURRENCY, code))
+
+
+def apply_rates(quotes, rates):
+    """Set each quote's rate (KWD per 1 unit of its currency)."""
+    for q in quotes:
+        currency = q.setdefault("currency", BASE_CURRENCY)
+        q["rate"] = 1.0 if currency == BASE_CURRENCY else rates[currency]
+    return quotes
+
+
+def format_rates(quotes):
+    """'1 USD = 0.3070 KWD | 1 EUR = 0.3330 KWD', or '' when all are in KWD."""
+    seen = {}
+    for q in quotes:
+        currency = q.get("currency", BASE_CURRENCY)
+        if currency != BASE_CURRENCY:
+            seen.setdefault(currency, q["rate"])
+    return " | ".join(
+        f"1 {code} = {seen[code]:.{RATE_DECIMALS}f} {BASE_CURRENCY}"
+        for code in sorted(seen)
+    )
 
 
 def _scale(value, best, worst):
@@ -186,7 +251,7 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     for row in range(2, 6):
         ws.cell(row=row, column=1).font = bold
         ws.cell(row=row, column=2).alignment = Alignment(horizontal="left")
-    ws["C4"] = "Edit B2 or B4 to recalculate"
+    ws["C4"] = f"Edit B2, B4 or the {RATES_SHEET} sheet to recalculate"
     ws["C4"].font = Font(italic=True, color="808080")
 
     quantity_rule = DataValidation(
@@ -214,13 +279,45 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     weight_rule.add("B4")
     ws.add_data_validation(weight_rule)
 
+    # Exchange rates live on their own sheet; each row looks its rate up there,
+    # so editing one rate updates every quote in that currency
+    rates_ws = wb.create_sheet(RATES_SHEET)
+    rates_ws.append(["Currency", f"{BASE_CURRENCY} per 1 unit"])
+    for cell in rates_ws[1]:
+        cell.font = bold
+        cell.fill = PatternFill("solid", fgColor=HEADER_COLOR)
+    rate_of = {}
+    for q in sorted_quotes:
+        rate_of.setdefault(q.get("currency", BASE_CURRENCY), q.get("rate", 1.0))
+    for code in currencies_in(sorted_quotes):
+        rates_ws.append([code, rate_of[code]])
+        rates_ws.cell(row=rates_ws.max_row, column=2).number_format = (
+            "0." + "0" * RATE_DECIMALS
+        )
+    rates_end = rates_ws.max_row
+    rates_ws.column_dimensions["A"].width = 12
+    rates_ws.column_dimensions["B"].width = 18
+    rate_rule = DataValidation(
+        type="decimal",
+        operator="greaterThan",
+        formula1="0",
+        showErrorMessage=True,
+        errorTitle="Invalid rate",
+        error="Exchange rate must be more than 0.",
+    )
+    rate_rule.add(f"B2:B{rates_end}")
+    rates_ws.add_data_validation(rate_rule)
+    rates_range = f"'{RATES_SHEET}'!$A$2:$B${rates_end}"
+
     headers = [
         "Rank",
         "Supplier",
+        "Currency",
         "Unit Price",
         "Delivery Cost",
+        f"Rate to {BASE_CURRENCY}",
         "Lead Time (Days)",
-        "Total Cost",
+        f"Total Cost ({BASE_CURRENCY})",
         "Cost Score",
         "Speed Score",
         "Score",
@@ -234,46 +331,52 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
 
     start_row = header_row + 1
     end_row = start_row + len(sorted_quotes) - 1
-    costs = f"$F${start_row}:$F${end_row}"
-    days = f"$E${start_row}:$E${end_row}"
-    scores = f"$I${start_row}:$I${end_row}"
+    costs = f"$H${start_row}:$H${end_row}"
+    days = f"$G${start_row}:$G${end_row}"
+    scores = f"$K${start_row}:$K${end_row}"
 
     for offset, quote in enumerate(sorted_quotes):
         row = start_row + offset
 
-        rank_cell = ws.cell(row=row, column=1, value=f"=RANK(I{row},{scores},0)")
+        rank_cell = ws.cell(row=row, column=1, value=f"=RANK(K{row},{scores},0)")
         rank_cell.alignment = Alignment(horizontal="center")
         supplier_cell = ws.cell(row=row, column=2, value=quote["supplier"])
         supplier_cell.data_type = "s"  # keep names starting with "=" as text
-        ws.cell(row=row, column=3, value=quote["unit_price"])
-        ws.cell(row=row, column=4, value=quote["delivery_cost"])
-        ws.cell(row=row, column=5, value=quote["lead_time_days"])
-        ws.cell(row=row, column=6, value=f"=(C{row}*$B$2)+D{row}")
+        currency_cell = ws.cell(
+            row=row, column=3, value=quote.get("currency", BASE_CURRENCY)
+        )
+        currency_cell.alignment = Alignment(horizontal="center")
+        ws.cell(row=row, column=4, value=quote["unit_price"])
+        ws.cell(row=row, column=5, value=quote["delivery_cost"])
+        ws.cell(row=row, column=6, value=f"=VLOOKUP(C{row},{rates_range},2,FALSE)")
+        ws.cell(row=row, column=7, value=quote["lead_time_days"])
+        ws.cell(row=row, column=8, value=f"=((D{row}*$B$2)+E{row})*F{row}")
         # Same 0-100 scale as the terminal: best value gets 100, worst gets 0
         ws.cell(
             row=row,
-            column=7,
+            column=9,
             value=f"=IF(MAX({costs})=MIN({costs}),100,"
-            f"(MAX({costs})-F{row})/(MAX({costs})-MIN({costs}))*100)",
+            f"(MAX({costs})-H{row})/(MAX({costs})-MIN({costs}))*100)",
         )
         ws.cell(
             row=row,
-            column=8,
+            column=10,
             value=f"=IF(MAX({days})=MIN({days}),100,"
-            f"(MAX({days})-E{row})/(MAX({days})-MIN({days}))*100)",
+            f"(MAX({days})-G{row})/(MAX({days})-MIN({days}))*100)",
         )
-        ws.cell(row=row, column=9, value=f"=ROUND((G{row}*$B$4+H{row}*$B$5)/100,1)")
+        ws.cell(row=row, column=11, value=f"=ROUND((I{row}*$B$4+J{row}*$B$5)/100,1)")
 
-        for col in (3, 4, 6):
+        for col in (4, 5, 8):
             ws.cell(row=row, column=col).number_format = "0.000"
-        for col in (7, 8, 9):
+        ws.cell(row=row, column=6).number_format = "0." + "0" * RATE_DECIMALS
+        for col in (9, 10, 11):
             ws.cell(row=row, column=col).number_format = "0.0"
 
     # Highlight the top score; it moves on its own if the weight is edited
     ws.conditional_formatting.add(
-        f"A{start_row}:I{end_row}",
+        f"A{start_row}:K{end_row}",
         FormulaRule(
-            formula=[f"$I{start_row}=MAX({scores})"],
+            formula=[f"$K{start_row}=MAX({scores})"],
             # Excel reads conditional fills from bgColor, LibreOffice from fgColor
             fill=PatternFill("solid", fgColor=BEST_COLOR, bgColor=BEST_COLOR),
         ),
@@ -286,22 +389,28 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
             f"=INDEX($B${start_row}:$B${end_row},MATCH(MAX({scores}),{scores},0))",
             None,
         ),
-        ("Lowest Total Cost", f"=MIN({costs})", "0.000"),
-        ("Max Savings vs. Highest", f"=MAX({costs})-MIN({costs})", "0.000"),
+        (f"Lowest Total Cost ({BASE_CURRENCY})", f"=MIN({costs})", "0.000"),
+        (
+            f"Max Savings vs. Highest ({BASE_CURRENCY})",
+            f"=MAX({costs})-MIN({costs})",
+            "0.000",
+        ),
     ]
     for offset, (label, formula, number_format) in enumerate(summary):
         row = summary_row + offset
         ws.cell(row=row, column=2, value=label).font = bold
-        cell = ws.cell(row=row, column=6, value=formula)
+        cell = ws.cell(row=row, column=8, value=formula)
         cell.font = bold
         if number_format:
             cell.number_format = number_format
 
     longest_name = max(len(q["supplier"]) for q in sorted_quotes)
     widths = {"A": 20, "B": min(max(24, longest_name + 3), 40)}
-    for letter in "CDEFGHI":
+    for letter in "CDEFGHIJK":
         widths[letter] = 14
-    widths["E"] = 17
+    widths["C"] = 10
+    widths["G"] = 17
+    widths["H"] = 17
     for letter, width in widths.items():
         ws.column_dimensions[letter].width = width
     ws.freeze_panes = ws.cell(row=start_row, column=1)
@@ -337,7 +446,7 @@ def create_template(folder="."):
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = header_fill
-    for letter, width in zip("ABCD", (28, 18, 21, 18), strict=True):
+    for letter, width in zip("ABCDE", (28, 14, 16, 18, 12), strict=True):
         ws.column_dimensions[letter].width = width
     ws.freeze_panes = "A2"
 
@@ -387,17 +496,33 @@ def create_template(folder="."):
         rule.add(cells)
         ws.add_data_validation(rule)
 
+    # A drop-down of common codes; other 3-letter codes only get a warning
+    currency_rule = DataValidation(
+        type="list",
+        formula1='"' + ",".join(COMMON_CURRENCIES) + '"',
+        allow_blank=True,
+        errorStyle="warning",
+        showErrorMessage=True,
+        errorTitle="Currency code",
+        error="Use a 3-letter currency code such as USD. Leave empty for KWD.",
+    )
+    currency_rule.add(f"E2:E{last}")
+    ws.add_data_validation(currency_rule)
+
     notes = wb.create_sheet("Instructions")
     notes.column_dimensions["A"].width = 90
     for line in [
         "How to fill in this template",
         "",
         "1. Enter one supplier per row in the Quotes sheet, starting from row 2.",
-        "2. Prices are in KWD. Leave Delivery Cost empty or 0 if delivery is free.",
+        "2. Leave Delivery Cost empty or 0 if delivery is free.",
         "3. Lead Time is the number of days until delivery (1 or more).",
-        "4. At least 2 suppliers are needed for a comparison.",
-        "5. Do not change the headers in row 1.",
-        "6. Save the file, then go back to the program and press Enter.",
+        "4. Currency is the 3-letter code of the quote (USD, EUR, SAR...). Leave it empty for KWD.",
+        "   Unit Price and Delivery Cost are both in that currency.",
+        "   The program asks for the exchange rate of each currency to KWD.",
+        "5. At least 2 suppliers are needed for a comparison.",
+        "6. Do not change the headers in row 1.",
+        "7. Save the file, then go back to the program and press Enter.",
     ]:
         notes.append([line])
     notes["A1"].font = Font(bold=True, size=12)
@@ -437,10 +562,17 @@ def _read_quotes_from_excel(filename):
     assert ws is not None
 
     headers = [
-        str(cell.value).strip() if cell.value is not None else ""
+        str(cell.value).strip().lower() if cell.value is not None else ""
         for cell in ws[1][: len(TEMPLATE_HEADERS)]
     ]
-    if [h.lower() for h in headers] != [h.lower() for h in TEMPLATE_HEADERS]:
+    headers += [""] * (len(TEMPLATE_HEADERS) - len(headers))
+    if headers == [h.lower() for h in TEMPLATE_HEADERS]:
+        has_currency = True
+    elif headers[: len(LEGACY_TEMPLATE_HEADERS)] == [
+        h.lower() for h in LEGACY_TEMPLATE_HEADERS
+    ]:
+        has_currency = False  # a v1.4/v1.5 template: every price is in KWD
+    else:
         return (
             [],
             ["This file doesn't match the template (check the headers in row 1)."],
@@ -453,11 +585,14 @@ def _read_quotes_from_excel(filename):
     formula_sheet = None
     needs_recalculation = False
     for row_number, row in enumerate(
-        ws.iter_rows(min_row=2, max_col=4, values_only=True), start=2
+        ws.iter_rows(min_row=2, max_col=5, values_only=True), start=2
     ):
-        name, price, delivery, lead = row
+        row = tuple(row) + (None,) * (5 - len(row))
+        name, price, delivery, lead, currency = row
+        if not has_currency:
+            currency = None
         missing_columns = [
-            column for column, value in enumerate(row[1:], start=2) if value is None
+            column for column, value in enumerate(row[1:4], start=2) if value is None
         ]
         if missing_columns:
             if formula_sheet is None:
@@ -479,7 +614,8 @@ def _read_quotes_from_excel(filename):
                 continue
 
         if all(
-            v is None or str(v).strip() == "" for v in (name, price, delivery, lead)
+            v is None or str(v).strip() == ""
+            for v in (name, price, delivery, lead, currency)
         ):
             continue  # empty row
 
@@ -491,6 +627,7 @@ def _read_quotes_from_excel(filename):
             else _to_number(delivery)
         )
         lead_days = _to_number(lead)
+        currency_code = normalize_currency(currency)
 
         row_errors = []
         if not name:
@@ -501,6 +638,8 @@ def _read_quotes_from_excel(filename):
             row_errors.append("delivery cost must be 0 or more")
         if lead_days is None or lead_days < 1 or lead_days != int(lead_days):
             row_errors.append("lead time must be a whole number of days (1 or more)")
+        if currency_code is None:
+            row_errors.append("currency must be a 3-letter code such as USD")
 
         if row_errors:
             errors.append(f"Row {row_number}: " + ", ".join(row_errors))
@@ -519,6 +658,7 @@ def _read_quotes_from_excel(filename):
                 "unit_price": unit_price,
                 "delivery_cost": delivery_cost,
                 "lead_time_days": int(lead_days),
+                "currency": currency_code,
             }
         )
 
@@ -616,6 +756,33 @@ def get_priority():
         print("Price weight must be between 0 and 100!")
 
 
+def get_rates(quotes, known=None):
+    """Ask for the KWD rate of each foreign currency in the quotes.
+
+    known holds rates from earlier in the session; Enter keeps them.
+    Returns the updated rates dict and sets each quote's rate.
+    """
+    rates = dict(known or {})
+    foreign = [c for c in currencies_in(quotes) if c != BASE_CURRENCY]
+    if foreign:
+        print(f"\n💱 Exchange rates to {BASE_CURRENCY}")
+    for code in foreign:
+        previous = rates.get(code)
+        hint = f" [Enter = {previous:.{RATE_DECIMALS}f}]" if previous else ""
+        while True:
+            answer = input(f"1 {code} = ? {BASE_CURRENCY}{hint}: ").strip()
+            if not answer and previous:
+                break
+            rate = _to_number(answer)
+            if rate is None or rate <= 0:
+                print("Enter a rate greater than 0, for example 0.307")
+                continue
+            rates[code] = rate
+            break
+    apply_rates(quotes, rates)
+    return rates
+
+
 def _names(suppliers):
     """'A' for one supplier, 'A, B (tie)' when more than one share the spot."""
     text = ", ".join(suppliers)
@@ -646,8 +813,16 @@ def get_custom_quotes():
             print("Supplier name cannot be empty!")
 
         while True:
+            currency = normalize_currency(
+                input(f"Currency (3 letters) [Enter = {BASE_CURRENCY}]: ")
+            )
+            if currency:
+                break
+            print("Please enter a 3-letter currency code such as USD, or press Enter!")
+
+        while True:
             try:
-                unit_price = float(input("Unit Price (KWD): "))
+                unit_price = float(input(f"Unit Price ({currency}): "))
                 if not math.isfinite(unit_price) or unit_price <= 0:
                     print("Enter a valid unit price greater than 0!")
                     continue
@@ -657,7 +832,9 @@ def get_custom_quotes():
 
         while True:
             try:
-                delivery_cost = float(input("Delivery Cost (KWD) [0 if free]: "))
+                delivery_cost = float(
+                    input(f"Delivery Cost ({currency}) [0 if free]: ")
+                )
                 if not math.isfinite(delivery_cost) or delivery_cost < 0:
                     print("Enter a valid delivery cost of 0 or more!")
                     continue
@@ -681,6 +858,7 @@ def get_custom_quotes():
                 "unit_price": unit_price,
                 "delivery_cost": delivery_cost,
                 "lead_time_days": lead_time,
+                "currency": currency,
             }
         )
 
@@ -700,6 +878,7 @@ def _run_cli():
     print(f"🛒 SUPPLIER QUOTE COMPARISON TOOL (v{__version__})")
     print("=" * LINE_WIDTH)
 
+    rates = {}  # kept for the session, so the same rate isn't typed twice
     while True:
         while True:
             mode = input(
@@ -720,6 +899,8 @@ def _run_cli():
                     break
             else:
                 print("Please enter 1, 2 or 3!")
+
+        rates = get_rates(quotes, rates)
 
         while True:
             try:
@@ -745,10 +926,13 @@ def _run_cli():
                 f"   Priority: {priority} "
                 f"(Price {price_weight}% / Lead Time {lead_weight}%)"
             )
+            rate_line = format_rates(quotes)
+            if rate_line:
+                print(f"   Rates: {rate_line}")
             print("=" * LINE_WIDTH)
             print(
-                f"{'Rank':<6}{'Supplier':<15}{'Unit Price':<13}{'Delivery':<12}"
-                f"{'Days':<7}{'Score':<8}{'Total Cost'}"
+                f"{'Rank':<6}{'Supplier':<15}{'Cur':<5}{'Unit Price':<12}{'Delivery':<11}"
+                f"{'Days':<6}{'Score':<7}{'Total Cost'}"
             )
             print("-" * LINE_WIDTH)
 
@@ -756,11 +940,12 @@ def _run_cli():
                 print(
                     f"#{index:<5}"
                     f"{q['supplier'][:14]:<15}"
-                    f"{q['unit_price']:<13.3f}"
-                    f"{q['delivery_cost']:<12.3f}"
-                    f"{q['lead_time_days']:<7}"
-                    f"{q['score']:<8.1f}"
-                    f"{q['total_cost']:.3f} KWD"
+                    f"{q.get('currency', BASE_CURRENCY):<5}"
+                    f"{q['unit_price']:<12.3f}"
+                    f"{q['delivery_cost']:<11.3f}"
+                    f"{q['lead_time_days']:<6}"
+                    f"{q['score']:<7.1f}"
+                    f"{q['total_cost']:.3f} {BASE_CURRENCY}"
                 )
 
             best = sorted_quotes[0]

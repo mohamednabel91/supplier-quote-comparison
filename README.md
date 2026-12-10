@@ -9,7 +9,7 @@ The application calculates total landed cost based on:
 - Delivery Cost
 - Lead Time
 
-It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
+It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
 ---
 
@@ -36,6 +36,8 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Excel Template Import
 
+✅ Quotes in Any Currency, Compared in KWD
+
 ✅ Total Landed Cost Calculation
 
 ✅ Weighted Scoring (Normal / Urgent / Custom)
@@ -61,6 +63,42 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ### Sample Comparison Output (Urgent Priority)
 
 ![Supplier Quote Comparison](screenshots/comparison_output.png)
+
+---
+
+## Multiple Currencies (v1.6.0)
+
+Local suppliers quote in KWD, but overseas suppliers usually quote in USD, EUR or their own currency. Comparing those by hand means converting every line first, and one wrong rate changes the winner.
+
+Each quote now has a currency. The unit price and delivery cost stay in that currency, and the tool converts the total to KWD before scoring, so every supplier is compared on the same basis.
+
+- **Entering quotes:** after the supplier name you are asked for the currency. Press Enter for KWD, or type a 3-letter code such as `USD`.
+- **Excel template:** a new **Currency** column with a list of common codes. Leave it empty for KWD. Any other 3-letter code is accepted too.
+- **Exchange rates:** before the quantity, the tool asks once for each foreign currency, for example `1 USD = ? KWD`. Rates are kept for the session, so press Enter to reuse the last one. No internet connection is needed; you use the rate your company works with.
+
+Example with a quantity of 500 and Normal priority:
+
+| Supplier | Currency | Unit Price | Delivery | Lead Time | Rate to KWD | Total Cost (KWD) |
+|---|---|---|---|---|---|---|
+| Local Co | KWD | 2.500 | 5.000 | 3 days | 1.0000 | 1255.000 |
+| Global Inc | USD | 7.900 | 20.000 | 7 days | 0.3070 | 1218.790 |
+| Euro GmbH | EUR | 7.200 | 0.000 | 5 days | 0.3330 | 1198.800 |
+
+```text
+   Priority: Normal (Price 70% / Lead Time 30%)
+   Rates: 1 EUR = 0.3330 KWD | 1 USD = 0.3070 KWD
+Rank  Supplier       Cur  Unit Price  Delivery   Days  Score  Total Cost
+#1    Euro GmbH      EUR  7.200       0.000      5     85.0   1198.800 KWD
+#2    Global Inc     USD  7.900       20.000     7     45.1   1218.790 KWD
+#3    Local Co       KWD  2.500       5.000      3     30.0   1255.000 KWD
+
+🏆 Best Overall : Euro GmbH (score 85.0, Normal 70/30)
+📉 Max Savings  : 56.200 KWD (vs. Local Co)
+```
+
+**In the Excel report**, each row shows its currency and rate, and the totals are in KWD. The rates sit on a separate **Exchange Rates** sheet: change a rate there and every quote in that currency, the scores, the ranking and Best Overall all recalculate.
+
+Templates made by v1.4 and v1.5 (no Currency column) still import, and their prices are read as KWD.
 
 ---
 
@@ -159,12 +197,13 @@ quote_comparison_20261128_102455.xlsx
 ## How It Works
 
 1. Choose sample data, enter quotations manually, or import them from Excel.
-2. Enter required quantity.
-3. Choose the request priority (Normal, Urgent, or Custom).
-4. The system calculates total landed cost and a weighted score for each supplier.
-5. Suppliers are ranked by score.
-6. Review the best overall, cheapest, and fastest options.
-7. Export the comparison to Excel if needed.
+2. Enter the exchange rate of any quote that isn't in KWD.
+3. Enter required quantity.
+4. Choose the request priority (Normal, Urgent, or Custom).
+5. The system calculates total landed cost in KWD and a weighted score for each supplier.
+6. Suppliers are ranked by score.
+7. Review the best overall, cheapest, and fastest options.
+8. Export the comparison to Excel if needed.
 
 ---
 
@@ -183,11 +222,11 @@ The built-in sample (mode 1) has five suppliers, each with a different trade-off
 Normal priority (70/30), the cheapest supplier wins:
 
 ```text
-#1    Supplier B     2.400        10.000      6      70.0    1210.000 KWD
-#2    Supplier D     2.450        15.000      4      67.0    1240.000 KWD
-#3    Supplier A     2.500        5.000       3      65.5    1255.000 KWD
-#4    Supplier C     2.600        0.000       2      49.0    1300.000 KWD
-#5    Supplier E     2.700        0.000       1      30.0    1350.000 KWD
+#1    Supplier B     KWD  2.400       10.000     6     70.0   1210.000 KWD
+#2    Supplier D     KWD  2.450       15.000     4     67.0   1240.000 KWD
+#3    Supplier A     KWD  2.500       5.000      3     65.5   1255.000 KWD
+#4    Supplier C     KWD  2.600       0.000      2     49.0   1300.000 KWD
+#5    Supplier E     KWD  2.700       0.000      1     30.0   1350.000 KWD
 
 🏆 Best Overall : Supplier B (score 70.0, Normal 70/30)
 💰 Best Price   : Supplier B (1210.000 KWD)
@@ -198,11 +237,11 @@ Normal priority (70/30), the cheapest supplier wins:
 Urgent priority (40/60), Supplier A wins. Supplier E is the fastest, but it costs too much to come out on top:
 
 ```text
-#1    Supplier A     2.500        5.000       3      63.1    1255.000 KWD
-#2    Supplier C     2.600        0.000       2      62.3    1300.000 KWD
-#3    Supplier E     2.700        0.000       1      60.0    1350.000 KWD
-#4    Supplier D     2.450        15.000      4      55.4    1240.000 KWD
-#5    Supplier B     2.400        10.000      6      40.0    1210.000 KWD
+#1    Supplier A     KWD  2.500       5.000      3     63.1   1255.000 KWD
+#2    Supplier C     KWD  2.600       0.000      2     62.3   1300.000 KWD
+#3    Supplier E     KWD  2.700       0.000      1     60.0   1350.000 KWD
+#4    Supplier D     KWD  2.450       15.000     4     55.4   1240.000 KWD
+#5    Supplier B     KWD  2.400       10.000     6     40.0   1210.000 KWD
 
 🏆 Best Overall : Supplier A (score 63.1, Urgent 40/60)
 ```
@@ -250,6 +289,16 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.6.0
+
+- Quotes can be in any currency: choose it when entering a supplier, or fill the new Currency column in the Excel template (empty means KWD)
+- The tool asks once for each foreign currency's rate to KWD and keeps it for the session
+- Totals, scores, savings and rankings are all compared in KWD
+- The terminal table shows each quote's currency and the rates used
+- Excel report: Currency and Rate to KWD columns, totals in KWD, and an Exchange Rates sheet that recalculates the report when a rate is changed
+- Templates from v1.4 and v1.5 still import as KWD
+- Added tests for currencies, rates, import and the report
 
 ### v1.5.1
 
@@ -317,7 +366,6 @@ python -m pytest
 ## Future Improvements
 
 - Commercial Comparison Matrix
-- Multiple Currency Support
 - PDF Export
 - GUI Version (CustomTkinter)
 - Historical Comparison Archive
