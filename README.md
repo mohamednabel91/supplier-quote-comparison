@@ -96,7 +96,11 @@ Rank  Supplier       Cur  Unit Price  Delivery   Days  Score  Total Cost
 📉 Max Savings  : 56.200 KWD (vs. Local Co)
 ```
 
+![Comparison with quotes in KWD, USD and EUR](screenshots/currency_comparison.png)
+
 **In the Excel report**, each row shows its currency and rate, and the totals are in KWD. The rates sit on a separate **Exchange Rates** sheet: change a rate there and every quote in that currency, the scores, the ranking and Best Overall all recalculate.
+
+![Excel report with currency and rate columns](screenshots/currency_excel_report.png)
 
 Templates made by v1.4 and v1.5 (no Currency column) still import, and their prices are read as KWD.
 
