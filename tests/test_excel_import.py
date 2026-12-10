@@ -62,7 +62,9 @@ def test_template_has_headers_validation_and_instructions(tmp_path):
     ws = wb["Quotes"]
     assert [c.value for c in ws[1]] == TEMPLATE_HEADERS
     assert ws.max_row == 1  # no sample rows to delete
-    assert len(ws.data_validations.dataValidation) == 3
+    assert (
+        len(ws.data_validations.dataValidation) == 4
+    )  # 3 number rules + currency list
 
 
 def test_reads_filled_template(tmp_path):
@@ -77,6 +79,7 @@ def test_reads_filled_template(tmp_path):
         "unit_price": 2.5,
         "delivery_cost": 5.0,
         "lead_time_days": 3,
+        "currency": "KWD",
     }
     assert calculate_total(quotes[1], 500) == 1210.0
 
@@ -199,7 +202,7 @@ def test_cli_can_go_back_after_repeated_uncached_delivery_formula(
     output = capsys.readouterr()
     assert exit_info.value.code == 0
     assert next(replies, None) is None
-    assert "Row 2, column C (Delivery Cost (KWD)): formula has no saved result." in (
+    assert "Row 2, column C (Delivery Cost): formula has no saved result." in (
         output.out
     )
     assert output.out.count("Recalculate and save in Excel.") == 2
@@ -231,10 +234,7 @@ def test_cli_retries_same_workbook_in_place_after_delivery_formula_is_saved(
         score.assert_not_called()
         rank.assert_not_called()
         output = capsys.readouterr().out
-        assert (
-            "Row 2, column C (Delivery Cost (KWD)): formula has no saved result."
-            in output
-        )
+        assert "Row 2, column C (Delivery Cost): formula has no saved result." in output
         assert "Recalculate and save in Excel." in output
         assert "QUOTATION COMPARISON SUMMARY" not in output
         save_formula_results(Path(filename), {"C2": 5})
