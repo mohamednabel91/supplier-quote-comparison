@@ -1,5 +1,7 @@
 # Supplier Quote Comparison
 
+[![tests](https://github.com/mohamednabel91/supplier-quote-comparison/actions/workflows/tests.yml/badge.svg)](https://github.com/mohamednabel91/supplier-quote-comparison/actions/workflows/tests.yml)
+
 A Python-based procurement tool designed to simplify supplier quotation analysis and support purchasing decisions.
 
 The application calculates total landed cost based on:
