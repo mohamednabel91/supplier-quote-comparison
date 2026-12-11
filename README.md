@@ -81,7 +81,7 @@ Each quote now has a currency. The unit price and delivery cost stay in that cur
 Example with a quantity of 500 and Normal priority:
 
 | Supplier | Currency | Unit Price | Delivery | Lead Time | Rate to KWD | Total Cost (KWD) |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | Local Co | KWD | 2.500 | 5.000 | 3 days | 1.0000 | 1255.000 |
 | Global Inc | USD | 7.900 | 20.000 | 7 days | 0.3070 | 1218.790 |
 | Euro GmbH | EUR | 7.200 | 0.000 | 5 days | 0.3330 | 1198.800 |
@@ -119,7 +119,7 @@ Request priority (price/lead time): (1) Normal 70/30  |  (2) Urgent 40/60  |  (3
 ```
 
 | Priority | Price | Lead Time | When to use it |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Normal (default) | 70% | 30% | Regular, planned purchases |
 | Urgent | 40% | 60% | A delay would cost more than the price difference |
 | Custom | 0-100% | the rest | Any other balance you need |
@@ -129,7 +129,7 @@ Each supplier gets two scores from 0 to 100: the lowest total cost gets 100 and 
 Example with two suppliers and a quantity of 500:
 
 | Supplier | Total Cost | Lead Time | Normal (70/30) | Urgent (40/60) |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | X | 1000.000 KWD | 7 days | **70.0** | 40.0 |
 | Y | 1100.000 KWD | 2 days | 30.0 | **60.0** |
 
@@ -218,7 +218,7 @@ quote_comparison_20261128_102455.xlsx
 The built-in sample (mode 1) has five suppliers, each with a different trade-off:
 
 | Supplier | Unit Price | Delivery | Lead Time | Total Cost (Qty 500) |
-|---|---|---|---|---|
+| --- | --- | --- | --- | --- |
 | Supplier A | 2.500 | 5.000 | 3 days | 1255.000 KWD |
 | Supplier B | 2.400 | 10.000 | 6 days | 1210.000 KWD |
 | Supplier C | 2.600 | 0.000 | 2 days | 1300.000 KWD |
