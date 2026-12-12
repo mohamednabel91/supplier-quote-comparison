@@ -17,7 +17,14 @@ import pytest
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
-import supplier_quote_comparison as sqc
+from quote_comparison import (
+    cli,
+    config,
+    eligibility,
+    excel_report,
+    excel_template,
+    workbook_io,
+)
 
 DECISION_DATE = date(2026, 12, 12)
 
@@ -66,7 +73,7 @@ def test_known_header_layouts_keep_currency_date_and_workbook_row(
         headers,
         [["First", 2, 1, 3, *values], [], ["Second", 1, 0, 2, *values]],
     )
-    quotes, errors, warnings = sqc.read_quotes_from_excel(path)
+    quotes, errors, warnings = excel_template.read_quotes_from_excel(path)
     assert not errors and not warnings
     assert [quote["source_row"] for quote in quotes] == [2, 4]
     assert [quote["currency"] for quote in quotes] == [currency] * 2
@@ -76,9 +83,9 @@ def test_known_header_layouts_keep_currency_date_and_workbook_row(
 @pytest.mark.parametrize(
     "headers",
     [
-        [*sqc.TEMPLATE_HEADERS, "Unknown"],
-        [*sqc.CURRENCY_TEMPLATE_HEADERS, "Expiry"],
-        [*sqc.LEGACY_TEMPLATE_HEADERS, "Valid Until"],
+        [*config.TEMPLATE_HEADERS, "Unknown"],
+        [*config.CURRENCY_TEMPLATE_HEADERS, "Expiry"],
+        [*config.LEGACY_TEMPLATE_HEADERS, "Valid Until"],
         ["Supplier", "Delivery Cost", "Unit Price", "Lead Time (Days)", "Currency"],
     ],
 )
@@ -93,11 +100,11 @@ def test_unknown_headers_report_expected_layouts_without_processing_rows(
         return iter_rows(sheet, *args, **kwargs)
 
     monkeypatch.setattr(Worksheet, "iter_rows", only_headers)
-    quotes, errors, warnings = sqc.read_quotes_from_excel(path)
+    quotes, errors, warnings = excel_template.read_quotes_from_excel(path)
     assert quotes == [] and warnings == []
     assert len(errors) == 1 and "Expected columns:" in errors[0]
     assert "Row 2" not in errors[0]
-    for version, columns in sqc.TEMPLATE_LAYOUTS.items():
+    for version, columns in config.TEMPLATE_LAYOUTS.items():
         assert f"{version}: {' | '.join(columns)}" in errors[0]
 
 
@@ -115,10 +122,10 @@ def test_unknown_headers_report_expected_layouts_without_processing_rows(
 def test_excel_reports_bad_date_and_required_lead_time(tmp_path, expiry):
     path = workbook_with_quotes(
         tmp_path,
-        sqc.TEMPLATE_HEADERS,
+        config.TEMPLATE_HEADERS,
         [["A", 2, 0, None, "KWD", expiry]],
     )
-    quotes, errors, _ = sqc.read_quotes_from_excel(path)
+    quotes, errors, _ = excel_template.read_quotes_from_excel(path)
     assert quotes == []
     assert len(errors) == 1
     assert "Row 2" in errors[0]
@@ -146,7 +153,7 @@ def test_manual_date_retries_and_accepts_blank(monkeypatch, capsys):
             "",
         ),
     )
-    offers = sqc.get_custom_quotes()
+    offers = cli.get_custom_quotes()
     assert [offer["valid_until"] for offer in offers] == [DECISION_DATE, None]
     assert "Enter a valid expiry date in YYYY-MM-DD format." in capsys.readouterr().out
 
@@ -154,7 +161,7 @@ def test_manual_date_retries_and_accepts_blank(monkeypatch, capsys):
 def test_today_is_the_editable_default(monkeypatch):
     today = date.today()
     prompts = mock_input(monkeypatch, ("y", "", ""))
-    assert sqc.get_eligibility_conditions() == (today, None)
+    assert cli.get_eligibility_conditions() == (today, None)
     assert f"Enter = {today}" in prompts[1]
 
 
@@ -162,7 +169,7 @@ def test_past_date_requires_explicit_confirmation(monkeypatch, capsys):
     today = date.today()
     past = today - timedelta(days=1)
     prompts = mock_input(monkeypatch, ("y", str(past), "", str(past), "yes", "5"))
-    assert sqc.get_eligibility_conditions() == (past, 5)
+    assert cli.get_eligibility_conditions() == (past, 5)
     assert sum("Use this past decision date?" in prompt for prompt in prompts) == 2
     assert capsys.readouterr().out.count(f"Warning: {past} is before") == 2
 
@@ -170,10 +177,10 @@ def test_past_date_requires_explicit_confirmation(monkeypatch, capsys):
 def test_future_date_and_lead_time_only_are_independent(monkeypatch, capsys):
     future = date.today() + timedelta(days=1)
     prompts = mock_input(monkeypatch, ("y", "2026-02-30", str(future), ""))
-    assert sqc.get_eligibility_conditions() == (future, None)
+    assert cli.get_eligibility_conditions() == (future, None)
     assert all("Use this past decision date?" not in prompt for prompt in prompts)
     prompts = mock_input(monkeypatch, ("n", "0", "2.5", "-1", "5"))
-    assert sqc.get_eligibility_conditions() == (None, 5)
+    assert cli.get_eligibility_conditions() == (None, 5)
     assert all("Decision date" not in prompt for prompt in prompts)
     assert capsys.readouterr().out.count("Enter a whole number of days") == 3
 
@@ -195,7 +202,9 @@ def test_inclusive_boundaries_and_all_exclusion_reasons():
         quote("Unknown", 2, 6, expiry=None),
         quote("Old", 2, 7, expiry=DECISION_DATE - timedelta(days=1)),
     ]
-    result = sqc.evaluate_eligibility(quotes, 100, "Normal", 70, DECISION_DATE, 5)
+    result = eligibility.evaluate_eligibility(
+        quotes, 100, "Normal", 70, DECISION_DATE, 5
+    )
     boundary, unknown, expired = result.offers
     assert boundary["status"] == "Eligible" and boundary["reasons"] == ""
     assert unknown["status"] == "Unconfirmed / Late"
@@ -216,7 +225,9 @@ def test_tied_scores_keep_cost_lead_time_and_original_input_order():
         quote("Same Name", 1, 5, source_row=4),
         quote("Same Name", 1, 5, source_row=5),
     ]
-    result = sqc.evaluate_eligibility(quotes, 100, "Custom", 50, DECISION_DATE, None)
+    result = eligibility.evaluate_eligibility(
+        quotes, 100, "Custom", 50, DECISION_DATE, None
+    )
     assert [offer["score"] for offer in result.offers] == [50.0] * 3
     assert [offer["source_row"] for offer in result.offers] == [4, 5, 2]
     assert dict(result.summary)["Best Overall"] == (
@@ -224,7 +235,9 @@ def test_tied_scores_keep_cost_lead_time_and_original_input_order():
     )
 
     quotes = [quote("A", 1, 5), quote("B", 1, 4), quote("C", 1, 4)]
-    result = sqc.evaluate_eligibility(quotes, 100, "Custom", 100, DECISION_DATE, None)
+    result = eligibility.evaluate_eligibility(
+        quotes, 100, "Custom", 100, DECISION_DATE, None
+    )
     assert [offer["source_row"] for offer in result.offers] == [2, 3, 1]
 
 
@@ -234,8 +247,10 @@ def test_terminal_excluded_table_has_a_row_and_one_line_per_reason(capsys):
         quote("Unknown", 2, 6, expiry=None),
         quote("Old", 2, 7, expiry=DECISION_DATE - timedelta(days=1)),
     ]
-    result = sqc.evaluate_eligibility(quotes, 100, "Normal", 70, DECISION_DATE, 5)
-    sqc.print_eligibility(result)
+    result = eligibility.evaluate_eligibility(
+        quotes, 100, "Normal", 70, DECISION_DATE, 5
+    )
+    cli.print_eligibility(result)
     output = capsys.readouterr().out
     assert "   Decision Date: 2026-12-12  |  Max Lead Time: 5 day(s)" in output
     assert "Rates:" not in output
@@ -262,13 +277,15 @@ def test_terminal_excluded_table_has_a_row_and_one_line_per_reason(capsys):
         "   ↳ Expired: Valid Until 2026-12-11 is before the decision date",
         "   ↳ Late: Lead time of 7 days exceeds the 5-day limit",
     ]
-    assert all(len(line) <= sqc.LINE_WIDTH for line in output.splitlines())
+    assert all(len(line) <= config.LINE_WIDTH for line in output.splitlines())
 
 
 def test_terminal_eligibility_lists_tied_rows_and_hides_empty_excluded_section(capsys):
     quotes = [quote("A", 2, 5, source_row=12), quote("A", 2, 5, source_row=15)]
-    result = sqc.evaluate_eligibility(quotes, 100, "Normal", 70, DECISION_DATE, None)
-    sqc.print_eligibility(result)
+    result = eligibility.evaluate_eligibility(
+        quotes, 100, "Normal", 70, DECISION_DATE, None
+    )
+    cli.print_eligibility(result)
     output = capsys.readouterr().out
     assert "   Decision Date: 2026-12-12  |  Max Lead Time: Off" in output
     assert "🚫 Excluded" not in output
@@ -290,15 +307,15 @@ def test_cli_exports_zero_or_one_eligible_offer(
 ):
     monkeypatch.chdir(tmp_path)
     opener = Mock()
-    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
     monkeypatch.setattr(
-        sqc,
+        config,
         "load_sample_quotes",
         lambda today: [quote("A", 2, 3, expiry=None), quote("E", 2.7, 1, expiry=None)],
     )
     mock_input(monkeypatch, ("1", "500", "", *conditions, "x", "e"))
     with pytest.raises(SystemExit):
-        sqc.main()
+        cli.main()
     output = capsys.readouterr().out
     assert "✅ QUOTE ELIGIBILITY (Requested Qty: 500)" in output
     assert "Best Overall" not in output and "Max Savings" not in output
@@ -336,13 +353,13 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
     expired = expiry - timedelta(days=1)
     clock = Mock()
     clock.now.return_value = datetime(2026, 12, 12, 14, 25)
-    monkeypatch.setattr(sqc, "datetime", clock)
+    monkeypatch.setattr(excel_report, "datetime", clock)
     saved = {}
 
     def remember_workbook(filename):
         saved[filename] = Path(filename).read_bytes()
 
-    monkeypatch.setattr(sqc, "open_workbook", remember_workbook)
+    monkeypatch.setattr(workbook_io, "open_workbook", remember_workbook)
     mock_input(
         monkeypatch,
         (
@@ -378,7 +395,7 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
         ),
     )
     with pytest.raises(SystemExit):
-        sqc.main()
+        cli.main()
     output = capsys.readouterr().out
     lines = [line.split() for line in output.splitlines()]
     assert [
@@ -483,10 +500,10 @@ def test_cli_with_both_checks_off_keeps_normal_comparison_and_live_report(
 ):
     monkeypatch.chdir(tmp_path)
     opener = Mock()
-    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
     mock_input(monkeypatch, ("1", "", "", "", "500", "", "", "", "x", "e"))
     with pytest.raises(SystemExit):
-        sqc.main()
+        cli.main()
     output = capsys.readouterr().out
     assert (
         "QUOTATION COMPARISON SUMMARY" in output and "QUOTE ELIGIBILITY" not in output

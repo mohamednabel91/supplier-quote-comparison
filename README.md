@@ -337,6 +337,37 @@ python -m pytest
 
 ---
 
+## Project Structure (v1.7.2)
+
+The root script starts the command-line tool. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
+
+```text
+supplier-quote-comparison/
+|-- supplier_quote_comparison.py
+|-- src/
+|   `-- quote_comparison/
+|       |-- __init__.py
+|       |-- cli.py
+|       |-- config.py
+|       |-- eligibility.py
+|       |-- excel_report.py
+|       |-- excel_template.py
+|       |-- pricing.py
+|       `-- workbook_io.py
+`-- tests/
+```
+
+- `__init__.py` holds the package description and version.
+- `cli.py` handles prompts and terminal output.
+- `config.py` defines settings, template columns, and sample quotes.
+- `eligibility.py` checks quote validity and lead time.
+- `excel_report.py` exports comparison and eligibility reports.
+- `excel_template.py` creates and reads quote templates.
+- `pricing.py` calculates costs, converts currencies, and ranks offers.
+- `workbook_io.py` saves and opens workbooks.
+
+---
+
 ## Technology Stack
 
 - Python
@@ -347,6 +378,11 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.7.2
+
+- Organized the implementation under `src/quote_comparison`, with separate modules for pricing, eligibility, Excel files, and the terminal.
+- Kept the existing launch command and added a test for exiting cleanly when standard input is closed.
 
 ### v1.7.1
 

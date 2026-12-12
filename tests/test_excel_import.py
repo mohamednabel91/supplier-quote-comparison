@@ -19,13 +19,10 @@ from zipfile import ZipFile
 import pytest
 from openpyxl import Workbook, load_workbook
 
-import supplier_quote_comparison as sqc
-from supplier_quote_comparison import (
-    TEMPLATE_HEADERS,
-    calculate_total,
-    create_template,
-    read_quotes_from_excel,
-)
+from quote_comparison import cli, excel_template, pricing, workbook_io
+from quote_comparison.config import TEMPLATE_HEADERS
+from quote_comparison.excel_template import create_template, read_quotes_from_excel
+from quote_comparison.pricing import calculate_total
 
 
 def fill_template(path, rows):
@@ -193,13 +190,13 @@ def test_cli_can_go_back_after_repeated_uncached_delivery_formula(
             raise EOFError
         return reply
 
-    monkeypatch.setattr(sqc, "open_workbook", fill_generated_template)
-    monkeypatch.setattr(sqc, "calculate_total", calculate)
-    monkeypatch.setattr(sqc, "score_quotes", score)
-    monkeypatch.setattr(sqc, "rank_by_score", rank)
+    monkeypatch.setattr(workbook_io, "open_workbook", fill_generated_template)
+    monkeypatch.setattr(pricing, "calculate_total", calculate)
+    monkeypatch.setattr(pricing, "score_quotes", score)
+    monkeypatch.setattr(pricing, "rank_by_score", rank)
     monkeypatch.setattr("builtins.input", answer)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code == 0
@@ -219,10 +216,10 @@ def test_cli_retries_same_workbook_in_place_after_delivery_formula_is_saved(
     tmp_path, monkeypatch, capsys
 ):
     monkeypatch.chdir(tmp_path)
-    read = Mock(wraps=sqc._read_quotes_from_excel)
-    calculate = Mock(wraps=sqc.calculate_total)
-    score = Mock(wraps=sqc.score_quotes)
-    rank = Mock(wraps=sqc.rank_by_score)
+    read = Mock(wraps=excel_template._read_quotes_from_excel)
+    calculate = Mock(wraps=pricing.calculate_total)
+    score = Mock(wraps=pricing.score_quotes)
+    rank = Mock(wraps=pricing.rank_by_score)
 
     def fill_generated_template(filename):
         fill_template(filename, [["A", 2.5, "=1+4", 3], ["B", 2.6, 1, 3]])
@@ -260,14 +257,14 @@ def test_cli_retries_same_workbook_in_place_after_delivery_formula_is_saved(
         assert expected_prompt in prompt
         return reply()
 
-    monkeypatch.setattr(sqc, "open_workbook", opener)
-    monkeypatch.setattr(sqc, "_read_quotes_from_excel", read)
-    monkeypatch.setattr(sqc, "calculate_total", calculate)
-    monkeypatch.setattr(sqc, "score_quotes", score)
-    monkeypatch.setattr(sqc, "rank_by_score", rank)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
+    monkeypatch.setattr(excel_template, "_read_quotes_from_excel", read)
+    monkeypatch.setattr(pricing, "calculate_total", calculate)
+    monkeypatch.setattr(pricing, "score_quotes", score)
+    monkeypatch.setattr(pricing, "rank_by_score", rank)
     monkeypatch.setattr("builtins.input", answer)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code in (None, 0)
@@ -320,7 +317,7 @@ def test_cli_can_retry_template_save_and_read_the_saved_path(
     monkeypatch.chdir(tmp_path)
     clock = Mock()
     clock.now.return_value = datetime(2026, 12, 10, 18)
-    monkeypatch.setattr(sqc, "datetime", clock)
+    monkeypatch.setattr(excel_template, "datetime", clock)
     existing = Path(create_template(tmp_path))
     initial_bytes = existing.read_bytes()
     expected = existing.with_stem(f"{existing.stem}_1")
@@ -350,11 +347,11 @@ def test_cli_can_retry_template_save_and_read_the_saved_path(
             raise EOFError
         return reply
 
-    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
     monkeypatch.setattr("builtins.input", answer)
     monkeypatch.setattr(Workbook, "save", fail_first_save)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code == 0

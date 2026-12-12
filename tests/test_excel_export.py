@@ -18,12 +18,19 @@ from unittest.mock import Mock
 import pytest
 from openpyxl import Workbook, load_workbook
 
-import supplier_quote_comparison as sqc
+from quote_comparison import (
+    cli,
+    config,
+    excel_report,
+    excel_template,
+    pricing,
+    workbook_io,
+)
 
 
 def export(tmp_path, monkeypatch, rows, qty, price_weight):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sqc, "open_workbook", lambda filename: None)
+    monkeypatch.setattr(workbook_io, "open_workbook", lambda filename: None)
     quotes = [
         {
             "supplier": name,
@@ -34,9 +41,11 @@ def export(tmp_path, monkeypatch, rows, qty, price_weight):
         for name, price, delivery, days in rows
     ]
     for q in quotes:
-        q["total_cost"] = sqc.calculate_total(q, qty)
-    sqc.score_quotes(quotes, price_weight)
-    filename = sqc.export_to_excel(sqc.rank_by_score(quotes), qty, price_weight)
+        q["total_cost"] = pricing.calculate_total(q, qty)
+    pricing.score_quotes(quotes, price_weight)
+    filename = excel_report.export_to_excel(
+        pricing.rank_by_score(quotes), qty, price_weight
+    )
     return load_workbook(tmp_path / filename).active
 
 
@@ -101,7 +110,7 @@ def test_summary_rows(tmp_path, monkeypatch):
 def test_report_formatting(tmp_path, monkeypatch):
     ws = export(tmp_path, monkeypatch, [("X", 2.0, 0, 7), ("Y", 2.2, 0, 2)], 500, 70)
 
-    assert ws["B7"].fill.fgColor.rgb.endswith(sqc.HEADER_COLOR)
+    assert ws["B7"].fill.fgColor.rgb.endswith(config.HEADER_COLOR)
     assert ws["B2"].alignment.horizontal == "left"
     assert ws["A8"].alignment.horizontal == "center"
 
@@ -115,15 +124,17 @@ def test_same_second_concurrent_saves_preserve_existing_workbooks(
     tmp_path, monkeypatch, kind
 ):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(sqc, "open_workbook", lambda filename: None)
+    monkeypatch.setattr(workbook_io, "open_workbook", lambda filename: None)
     clock = Mock()
     clock.now.return_value = datetime(2026, 12, 10, 18)
-    monkeypatch.setattr(sqc, "datetime", clock)
+    monkeypatch.setattr(
+        excel_template if kind == "template" else excel_report, "datetime", clock
+    )
 
     def save(variant):
         if kind == "template":
-            return sqc.create_template(tmp_path)
-        return sqc.export_to_excel(sqc.sample_quotes, variant)
+            return excel_template.create_template(tmp_path)
+        return excel_report.export_to_excel(config.sample_quotes, variant)
 
     first = Path(save(100))
     first_book = load_workbook(first)
@@ -160,13 +171,13 @@ def test_same_second_concurrent_saves_preserve_existing_workbooks(
 def test_cli_can_retry_report_save_without_recalculating(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     opener = Mock()
-    rank = Mock(wraps=sqc.rank_by_score)
+    rank = Mock(wraps=pricing.rank_by_score)
     clock = Mock()
     clock.now.return_value = datetime(2026, 12, 10, 18)
-    monkeypatch.setattr(sqc, "datetime", clock)
+    monkeypatch.setattr(excel_report, "datetime", clock)
     replies = iter(("1", "", "", "", "500", "", "", "", "x", "x", "e"))
-    monkeypatch.setattr(sqc, "open_workbook", opener)
-    monkeypatch.setattr(sqc, "rank_by_score", rank)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
+    monkeypatch.setattr(pricing, "rank_by_score", rank)
     monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
     original_save = Workbook.save
     attempts = []
@@ -180,7 +191,7 @@ def test_cli_can_retry_report_save_without_recalculating(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(Workbook, "save", fail_once)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code in (None, 0)
@@ -208,7 +219,7 @@ def test_ctrl_c_during_save_removes_partial_workbook(
     monkeypatch.chdir(tmp_path)
     opener = Mock()
     answers = iter(replies)
-    monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(workbook_io, "open_workbook", opener)
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
 
     def interrupt_save(book, stream):
@@ -218,7 +229,7 @@ def test_ctrl_c_during_save_removes_partial_workbook(
 
     monkeypatch.setattr(Workbook, "save", interrupt_save)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code == 0
