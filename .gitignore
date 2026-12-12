@@ -8,6 +8,7 @@ __pycache__/
 
 # Generated reports (may contain real supplier prices)
 quote_comparison_*.xlsx
+quote_eligibility_*.xlsx
 quote_template_*.xlsx
 # Excel lock files while a report is open
 ~$*.xlsx

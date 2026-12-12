@@ -118,7 +118,20 @@ def test_format_rates_lists_each_foreign_currency_once():
 
 def test_manual_entry_asks_for_currency(monkeypatch):
     answers(
-        monkeypatch, "2", "Local", "", "2.5", "5", "3", "Global", "usd", "8", "20", "7"
+        monkeypatch,
+        "2",
+        "Local",
+        "",
+        "2.5",
+        "5",
+        "3",
+        "",
+        "Global",
+        "usd",
+        "8",
+        "20",
+        "7",
+        "",
     )
     quotes = sqc.get_custom_quotes()
     assert [q["currency"] for q in quotes] == ["KWD", "USD"]
@@ -133,12 +146,14 @@ def test_manual_entry_rejects_bad_currency_code(monkeypatch, capsys):
         "2.5",
         "5",
         "3",
+        "",
         "Global",
         "dollars",
         "USD",
         "8",
         "20",
         "7",
+        "",
     )
     quotes = sqc.get_custom_quotes()
     assert quotes[1]["currency"] == "USD"
