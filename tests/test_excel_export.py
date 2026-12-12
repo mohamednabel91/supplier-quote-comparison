@@ -164,7 +164,7 @@ def test_cli_can_retry_report_save_without_recalculating(tmp_path, monkeypatch, 
     clock = Mock()
     clock.now.return_value = datetime(2026, 12, 10, 18)
     monkeypatch.setattr(sqc, "datetime", clock)
-    replies = iter(("1", "500", "", "", "", "x", "x", "e"))
+    replies = iter(("1", "", "", "", "500", "", "", "", "x", "x", "e"))
     monkeypatch.setattr(sqc, "open_workbook", opener)
     monkeypatch.setattr(sqc, "rank_by_score", rank)
     monkeypatch.setattr("builtins.input", lambda prompt: next(replies))
@@ -196,7 +196,10 @@ def test_cli_can_retry_report_save_without_recalculating(tmp_path, monkeypatch, 
 
 @pytest.mark.parametrize(
     "replies, pattern",
-    [(("1", "500", "", "", "", "x"), "quote_comparison_"), (("3",), "quote_template_")],
+    [
+        (("1", "", "", "", "500", "", "", "", "x"), "quote_comparison_"),
+        (("3",), "quote_template_"),
+    ],
     ids=["report", "template"],
 )
 def test_ctrl_c_during_save_removes_partial_workbook(

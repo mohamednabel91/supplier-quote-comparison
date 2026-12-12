@@ -10,6 +10,7 @@
 """Tests total cost, weighted scoring, ranking, and tie checks."""
 
 import re
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -49,29 +50,194 @@ def test_total_cost():
     assert calculate_total(quote, 500) == pytest.approx(1210)
 
 
-def sample(qty):
-    rows = [
-        (q["supplier"], q["unit_price"], q["delivery_cost"], q["lead_time_days"])
-        for q in sqc.sample_quotes
+SAMPLE_DATE = date(2026, 12, 12)
+
+
+def test_load_sample_quotes_uses_fresh_rows_and_relative_dates():
+    quotes = sqc.load_sample_quotes(SAMPLE_DATE)
+    assert [
+        (
+            quote["currency"],
+            quote["unit_price"],
+            quote["delivery_cost"],
+            quote["lead_time_days"],
+        )
+        for quote in quotes
+    ] == [
+        ("KWD", 2.500, 5.000, 3),
+        ("USD", 7.800, 30.00, 6),
+        ("EUR", 7.800, 0.00, 2),
+        ("SAR", 30.000, 180.00, 4),
+        ("KWD", 2.700, 0.000, 1),
+        ("USD", 7.000, 0.00, 5),
     ]
-    return make_quotes(rows, qty)
+    assert [quote["valid_until"] for quote in quotes] == [
+        date(2027, 1, 11),
+        date(2027, 1, 2),
+        None,
+        date(2026, 12, 26),
+        date(2026, 12, 22),
+        date(2026, 12, 7),
+    ]
+    quotes[0]["unit_price"] = 99
+    later = sqc.load_sample_quotes(SAMPLE_DATE + timedelta(days=1))
+    assert later[0]["unit_price"] == 2.500
+    assert later[0]["valid_until"] == date(2027, 1, 12)
+    assert later[-1]["valid_until"] == date(2026, 12, 8)
 
 
-def test_sample_quotes_normal_priority():
-    quotes = score_quotes(sample(500), 70)
+@pytest.mark.parametrize(
+    "priority, expected_order, expected_score",
+    [
+        ("1", "FADCBE", 76.0),
+        ("2", "ECFADB", 60.0),
+    ],
+    ids=["normal", "urgent"],
+)
+def test_sample_quotes_without_filters(priority, expected_order, expected_score):
+    quotes = sqc.apply_rates(sqc.load_sample_quotes(SAMPLE_DATE), sqc.SAMPLE_RATES)
+    for quote in quotes:
+        quote["total_cost"] = calculate_total(quote, 500)
+    _, price_weight = PRIORITY_PRESETS[priority]
+    ranked = rank_by_score(score_quotes(quotes, price_weight))
+    assert [quote["supplier"][-1] for quote in ranked] == list(expected_order)
+    assert ranked[0]["score"] == expected_score
 
-    ranked = [q["supplier"][-1] for q in rank_by_score(quotes)]
-    assert ranked == ["B", "D", "A", "C", "E"]  # cheapest wins
-    assert scores(quotes)["Supplier B"] == 70
+
+@pytest.mark.parametrize(
+    "priority, max_days, winner, score",
+    [
+        ("1", None, "Supplier B", 70.0),
+        ("1", 5, "Supplier A", 71.4),
+        ("2", None, "Supplier A", 62.5),
+        ("2", 5, "Supplier E", 60.0),
+    ],
+    ids=["normal-valid", "normal-with-cap", "urgent-valid", "urgent-with-cap"],
+)
+def test_sample_quotes_with_validity(priority, max_days, winner, score):
+    quotes = sqc.apply_rates(sqc.load_sample_quotes(SAMPLE_DATE), sqc.SAMPLE_RATES)
+    label, price_weight = PRIORITY_PRESETS[priority]
+    result = sqc.evaluate_eligibility(
+        quotes, 500, label, price_weight, SAMPLE_DATE, max_days
+    )
+
+    assert result.offers[0]["supplier"] == winner
+    assert result.offers[0]["score"] == score
+    statuses = {quote["supplier"]: quote["status"] for quote in result.offers}
+    assert statuses["Supplier C"] == "Unconfirmed"
+    assert statuses["Supplier F"] == "Expired"
+    assert statuses["Supplier B"] == ("Late" if max_days == 5 else "Eligible")
+    assert all(
+        quote["rank"] is None
+        for quote in result.offers
+        if quote["status"] != "Eligible"
+    )
 
 
-def test_sample_quotes_urgent_priority():
-    quotes = score_quotes(sample(500), 40)
+def test_sample_rate_defaults_preserve_rates_entered_in_other_modes(
+    monkeypatch, capsys
+):
+    custom_quotes = [
+        {"supplier": "Local", "unit_price": 2, "delivery_cost": 0, "lead_time_days": 1},
+        {
+            "supplier": "Global",
+            "unit_price": 8,
+            "delivery_cost": 0,
+            "lead_time_days": 3,
+            "currency": "USD",
+        },
+    ]
+    monkeypatch.setattr(sqc, "get_custom_quotes", lambda: custom_quotes)
+    replies = iter(
+        ("2", "0.3200", "500", "", "", "", "m", "1", "", "", "", "500", "", "", "", "e")
+    )
+    rate_prompts = []
 
-    ranked = [q["supplier"][-1] for q in rank_by_score(quotes)]
-    # A wins on balance, not E (fastest but most expensive)
-    assert ranked == ["A", "C", "E", "D", "B"]
-    assert scores(quotes)["Supplier A"] == 63.1
+    def answer(prompt):
+        if " = ? KWD" in prompt:
+            rate_prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr("builtins.input", answer)
+    with pytest.raises(SystemExit) as exit_info:
+        sqc.main()
+    assert exit_info.value.code is None
+    assert rate_prompts == [
+        "1 USD = ? KWD: ",
+        "1 EUR = ? KWD [Enter = 0.3330]: ",
+        "1 SAR = ? KWD [Enter = 0.0818]: ",
+        "1 USD = ? KWD [Enter = 0.3200]: ",
+    ]
+    assert (
+        "Rates: 1 EUR = 0.3330 KWD | 1 SAR = 0.0818 KWD | 1 USD = 0.3200 KWD"
+        in capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize(
+    "sample_usd, later_usd, later_prompt",
+    [
+        ("", "0.3200", "1 USD = ? KWD: "),
+        ("0.3070", "", "1 USD = ? KWD [Enter = 0.3070]: "),
+    ],
+    ids=["defaults-do-not-leak", "typed-sample-rate-carries-over"],
+)
+def test_sample_only_remembers_typed_exchange_rates(
+    monkeypatch, capsys, sample_usd, later_usd, later_prompt
+):
+    custom_quotes = [
+        {"supplier": "Local", "unit_price": 2, "delivery_cost": 0, "lead_time_days": 1},
+        {
+            "supplier": "Global",
+            "unit_price": 8,
+            "delivery_cost": 0,
+            "lead_time_days": 3,
+            "currency": "USD",
+        },
+    ]
+    monkeypatch.setattr(sqc, "get_custom_quotes", lambda: custom_quotes)
+    replies = iter(
+        (
+            "1",
+            "",
+            "",
+            sample_usd,
+            "500",
+            "",
+            "",
+            "",
+            "m",
+            "2",
+            later_usd,
+            "500",
+            "",
+            "",
+            "",
+            "e",
+        )
+    )
+    rate_prompts = []
+
+    def answer(prompt):
+        if " = ? KWD" in prompt:
+            rate_prompts.append(prompt)
+        return next(replies)
+
+    monkeypatch.setattr("builtins.input", answer)
+    with pytest.raises(SystemExit) as exit_info:
+        sqc.main()
+    assert exit_info.value.code is None
+    assert rate_prompts == [
+        "1 EUR = ? KWD [Enter = 0.3330]: ",
+        "1 SAR = ? KWD [Enter = 0.0818]: ",
+        "1 USD = ? KWD [Enter = 0.3070]: ",
+        later_prompt,
+    ]
+    assert custom_quotes[1]["rate"] == float(later_usd or sample_usd)
+    assert (
+        "Rates: 1 EUR = 0.3330 KWD | 1 SAR = 0.0818 KWD | 1 USD = 0.3070 KWD"
+        in capsys.readouterr().out
+    )
 
 
 def test_urgent_priority_can_change_the_winner():
@@ -146,7 +312,9 @@ def test_priority_custom_retries_until_valid(monkeypatch):
 
 
 @pytest.mark.parametrize("end_input", [EOFError, KeyboardInterrupt])
-@pytest.mark.parametrize("answers", [(), ("1", "500")], ids=["menu", "priority"])
+@pytest.mark.parametrize(
+    "answers", [(), ("1", "", "", "", "500")], ids=["menu", "priority"]
+)
 def test_cli_exits_cleanly_on_end_of_input(monkeypatch, capsys, answers, end_input):
     replies = iter(answers)
 

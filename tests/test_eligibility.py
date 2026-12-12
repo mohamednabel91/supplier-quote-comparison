@@ -228,6 +228,56 @@ def test_tied_scores_keep_cost_lead_time_and_original_input_order():
     assert [offer["source_row"] for offer in result.offers] == [2, 3, 1]
 
 
+def test_terminal_excluded_table_has_a_row_and_one_line_per_reason(capsys):
+    quotes = [
+        quote("Eligible Supplier", 2, 5),
+        quote("Unknown", 2, 6, expiry=None),
+        quote("Old", 2, 7, expiry=DECISION_DATE - timedelta(days=1)),
+    ]
+    result = sqc.evaluate_eligibility(quotes, 100, "Normal", 70, DECISION_DATE, 5)
+    sqc.print_eligibility(result)
+    output = capsys.readouterr().out
+    assert "   Decision Date: 2026-12-12  |  Max Lead Time: 5 day(s)" in output
+    assert "Rates:" not in output
+    eligible, excluded = output.split("🚫 Excluded (2)\n")
+    header = "Rank Row  Supplier       Cur  Valid Until Days  Score  Total Cost"
+    assert header in eligible.splitlines()
+    assert (
+        "-    1    Eligible Suppl KWD  2026-12-12  5     -      200.000 KWD"
+        in eligible.splitlines()
+    )
+    lines = excluded.splitlines()
+    assert lines[0] == header
+    assert (
+        lines[2] == "-    2    Unknown        KWD  Unknown     6     -      200.000 KWD"
+    )
+    assert lines[3:5] == [
+        "   ↳ Unconfirmed: Valid Until is missing",
+        "   ↳ Late: Lead time of 6 days exceeds the 5-day limit",
+    ]
+    assert (
+        lines[5] == "-    3    Old            KWD  2026-12-11  7     -      200.000 KWD"
+    )
+    assert lines[6:8] == [
+        "   ↳ Expired: Valid Until 2026-12-11 is before the decision date",
+        "   ↳ Late: Lead time of 7 days exceeds the 5-day limit",
+    ]
+    assert all(len(line) <= sqc.LINE_WIDTH for line in output.splitlines())
+
+
+def test_terminal_eligibility_lists_tied_rows_and_hides_empty_excluded_section(capsys):
+    quotes = [quote("A", 2, 5, source_row=12), quote("A", 2, 5, source_row=15)]
+    result = sqc.evaluate_eligibility(quotes, 100, "Normal", 70, DECISION_DATE, None)
+    sqc.print_eligibility(result)
+    output = capsys.readouterr().out
+    assert "   Decision Date: 2026-12-12  |  Max Lead Time: Off" in output
+    assert "🚫 Excluded" not in output
+    for label in ("Best Overall :", "Best Price   :", "Fastest Lead :"):
+        assert f"{label} Row 12: A, Row 15: A (tie)" in output
+    assert "📉 Max Savings  : 0.000 KWD (vs. Row 12: A, Row 15: A (tie))" in output
+    assert "Equal scores are ranked by lower total cost, then fewer days." in output
+
+
 @pytest.mark.parametrize(
     "conditions, expected_outcome, cost",
     [
@@ -241,22 +291,37 @@ def test_cli_exports_zero_or_one_eligible_offer(
     monkeypatch.chdir(tmp_path)
     opener = Mock()
     monkeypatch.setattr(sqc, "open_workbook", opener)
+    monkeypatch.setattr(
+        sqc,
+        "load_sample_quotes",
+        lambda today: [quote("A", 2, 3, expiry=None), quote("E", 2.7, 1, expiry=None)],
+    )
     mock_input(monkeypatch, ("1", "500", "", *conditions, "x", "e"))
     with pytest.raises(SystemExit):
         sqc.main()
     output = capsys.readouterr().out
-    assert expected_outcome in output
+    assert "✅ QUOTE ELIGIBILITY (Requested Qty: 500)" in output
     assert "Best Overall" not in output and "Max Savings" not in output
     if cost is None:
-        assert "Unconfirmed (Valid Until is missing)" in output
+        assert "⚠️ No eligible offers. No recommendation." in output
+        assert "🚫 Excluded (2)" in output
+        assert output.count("   ↳ Unconfirmed: Valid Until is missing") == 2
+        assert "Rank" not in output.split("🚫 Excluded (2)")[0]
     else:
-        assert "Eligible Cost (KWD): 1350.000" in output
+        assert (
+            "ℹ️ One eligible offer: Row 2: E (1350.000 KWD).\n"
+            "   Score and savings need at least two eligible offers."
+        ) in output
+        assert "🚫 Excluded (1)" in output
+        assert "   ↳ Late: Lead time of 3 days exceeds the 1-day limit" in output
+        assert "Rank" in output.split("🚫 Excluded (1)")[0]
     path = Path(opener.call_args.args[0])
     assert path.name.startswith("quote_eligibility_")
     report = load_workbook(path)
     summary = dict(report["Eligibility"].values)
     assert expected_outcome in summary["Outcome"]
     assert summary.get("Eligible Cost (KWD)") == cost
+    assert list(report["Exchange Rates"].values) == [("Currency", "KWD per 1 unit")]
     assert all(
         row[-2:] == (None, None)
         for row in report["Offer Outcomes"].iter_rows(min_row=2, values_only=True)
@@ -315,13 +380,48 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
     with pytest.raises(SystemExit):
         sqc.main()
     output = capsys.readouterr().out
-    assert "101.310 KWD | Rank #1 | Score 70.0" in output
-    assert "105.000 KWD | Rank #2 | Score 30.0" in output
-    assert "Row 3: =Expired | Expired" in output and "90.000 KWD" in output
-    assert "Best Overall: Row 1: Global" in output
-    assert "Cheapest: Row 1: Global" in output
-    assert "Fastest: Row 2: Local" in output
-    assert "Max Savings vs. Highest (KWD): 3.690" in output
+    lines = [line.split() for line in output.splitlines()]
+    assert [
+        "#1",
+        "1",
+        "Global",
+        "USD",
+        expiry.isoformat(),
+        "5",
+        "70.0",
+        "101.310",
+        "KWD",
+    ] in lines
+    assert [
+        "#2",
+        "2",
+        "Local",
+        "KWD",
+        expiry.isoformat(),
+        "3",
+        "30.0",
+        "105.000",
+        "KWD",
+    ] in lines
+    assert [
+        "-",
+        "3",
+        "=Expired",
+        "KWD",
+        expired.isoformat(),
+        "1",
+        "-",
+        "90.000",
+        "KWD",
+    ] in lines
+    assert "   ↳ Expired: " in output
+    assert "🏆 Best Overall : Row 1: Global (score 70.0, Normal 70/30)" in output
+    assert "💰 Best Price   : Row 1: Global (101.310 KWD)" in output
+    assert "⚡ Fastest Lead : Row 2: Local (3 day(s))" in output
+    assert "📉 Max Savings  : 3.690 KWD (vs. Row 2: Local)" in output
+    assert [line for line in output.splitlines() if "Rates:" in line] == [
+        "   Rates: 1 USD = 0.3070 KWD"
+    ]
 
     first = "quote_eligibility_20261212_142500.xlsx"
     second = "quote_eligibility_20261212_142500_1.xlsx"
@@ -330,7 +430,11 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
     assert Path(first).read_bytes() == saved[first]
     for filename in (first, second):
         report = load_workbook(filename)
-        summary = dict(report["Eligibility"].values)
+        summary_sheet = report["Eligibility"]
+        assert all(cell.alignment.horizontal == "left" for cell in summary_sheet["B"])
+        assert summary_sheet["B2"].number_format == "yyyy-mm-dd hh:mm:ss"
+        assert all(cell.alignment.wrap_text for cell in summary_sheet["B"][2:])
+        summary = dict(summary_sheet.values)
         assert summary["Created At (Local Time)"] == clock.now.return_value
         assert summary["Decision Date"] == expiry.isoformat()
         assert summary["Maximum Lead Time (Days)"] == 5
@@ -340,6 +444,13 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
         assert summary["Cheapest"] == "Row 1: Global"
         assert summary["Fastest"] == "Row 2: Local"
         assert summary["Max Savings vs. Highest (KWD)"] == pytest.approx(3.690)
+        summary_formats = {
+            label.value: value.number_format
+            for label, value in summary_sheet.iter_rows()
+        }
+        assert summary_formats["Best Score"] == "0.0"
+        assert summary_formats["Lowest Total Cost (KWD)"] == "0.000"
+        assert summary_formats["Max Savings vs. Highest (KWD)"] == "0.000"
 
         outcomes = report["Offer Outcomes"]
         rows = list(outcomes.values)[1:]
@@ -357,10 +468,11 @@ def test_cli_and_fixed_excel_match_purchase_example_and_preserve_both_exports(
             expired.isoformat(),
         ]
         assert outcomes["K2"].number_format == "0.000"
-        assert dict(list(report["Exchange Rates"].values)[1:]) == {
-            "KWD": 1,
-            "USD": 0.307,
-        }
+        rates = report["Exchange Rates"]
+        assert dict(list(rates.values)[1:]) == {"USD": 0.307}
+        assert rates["B2"].number_format == "0.0000"
+        assert [outcomes[f"J{row}"].value for row in (2, 3, 4)] == [0.307, 1.0, 1.0]
+        assert all(outcomes[f"J{row}"].number_format == "0.0000" for row in (2, 3, 4))
         assert all(
             cell.data_type != "f" for sheet in report for row in sheet for cell in row
         )
@@ -372,19 +484,19 @@ def test_cli_with_both_checks_off_keeps_normal_comparison_and_live_report(
     monkeypatch.chdir(tmp_path)
     opener = Mock()
     monkeypatch.setattr(sqc, "open_workbook", opener)
-    mock_input(monkeypatch, ("1", "500", "", "", "", "x", "e"))
+    mock_input(monkeypatch, ("1", "", "", "", "500", "", "", "", "x", "e"))
     with pytest.raises(SystemExit):
         sqc.main()
     output = capsys.readouterr().out
     assert (
         "QUOTATION COMPARISON SUMMARY" in output and "QUOTE ELIGIBILITY" not in output
     )
-    assert "Best Overall : Supplier B (score 70.0, Normal 70/30)" in output
-    assert "Max Savings  : 140.000 KWD" in output
+    assert "Best Overall : Supplier F (score 76.0, Normal 70/30)" in output
+    assert "Max Savings  : 275.500 KWD" in output
 
     path = Path(opener.call_args.args[0])
     assert path.name.startswith("quote_comparison_")
     report = load_workbook(path)
     assert report.sheetnames == ["Supplier Quotes", "Exchange Rates"]
-    assert report.active["B8"].value == "Supplier B"
+    assert report.active["B8"].value == "Supplier F"
     assert report.active["K8"].data_type == "f"
