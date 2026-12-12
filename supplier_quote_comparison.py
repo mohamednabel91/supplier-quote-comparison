@@ -17,14 +17,15 @@ highlights the best overall, cheapest, and fastest options. Quotes can be
 in any currency; totals are converted to KWD with rates the user enters.
 
 Author: Mohamed Nabel
-Version: 1.6.0
+Version: 1.7.0
 """
 
 import math
 import os
 import re
 import zipfile
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import date, datetime, time
 from itertools import count
 from pathlib import Path
 from typing import Literal
@@ -32,10 +33,11 @@ from typing import Literal
 from openpyxl import Workbook, load_workbook
 from openpyxl.formatting.rule import FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Request priority presets: (name, price weight %). Lead time gets the rest.
 PRIORITY_PRESETS = {
@@ -63,13 +65,14 @@ COMMON_CURRENCIES = [
 ]
 RATE_DECIMALS = 4
 
-TEMPLATE_HEADERS = [
+CURRENCY_TEMPLATE_HEADERS = [
     "Supplier",
     "Unit Price",
     "Delivery Cost",
     "Lead Time (Days)",
     "Currency",
 ]
+TEMPLATE_HEADERS = [*CURRENCY_TEMPLATE_HEADERS, "Valid Until"]
 # Templates from v1.4 and v1.5 had no Currency column and were always in KWD
 LEGACY_TEMPLATE_HEADERS = [
     "Supplier",
@@ -77,6 +80,11 @@ LEGACY_TEMPLATE_HEADERS = [
     "Delivery Cost (KWD)",
     "Lead Time (Days)",
 ]
+TEMPLATE_LAYOUTS = {
+    "v1.4/v1.5": LEGACY_TEMPLATE_HEADERS,
+    "v1.6": CURRENCY_TEMPLATE_HEADERS,
+    "v1.7": TEMPLATE_HEADERS,
+}
 TEMPLATE_ROWS = 200  # rows that get number validation in the template
 RATES_SHEET = "Exchange Rates"
 
@@ -196,6 +204,169 @@ def rank_by_score(quotes):
 def tied_with(quotes, key, value):
     """Return the suppliers whose quote[key] equals value."""
     return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
+
+
+@dataclass
+class EligibilityResult:
+    quantity: int
+    priority: str
+    price_weight: int
+    decision_date: date | None
+    max_lead_days: int | None
+    offers: list[dict]
+    rates: dict[str, float]
+    summary: list[tuple[str, str | int | float]]
+
+
+def evaluate_eligibility(
+    quotes, qty, priority, price_weight, decision_date, max_lead_days
+):
+    """Evaluate each original row and rank only offers meeting every active check."""
+    eligible, excluded = [], []
+    rates = {}
+    for input_row, quote in enumerate(quotes, start=1):
+        offer = dict(quote)
+        offer["source_row"] = quote.get("source_row", input_row)
+        offer["total_cost"] = calculate_total(quote, qty)
+        offer["score"] = None
+        offer["rank"] = None
+        rates[quote.get("currency", BASE_CURRENCY)] = quote.get("rate", 1.0)
+
+        states, reasons = [], []
+        expiry = quote.get("valid_until")
+        if decision_date is not None:
+            if expiry is None:
+                states.append("Unconfirmed")
+                reasons.append("Valid Until is missing")
+            elif expiry < decision_date:
+                states.append("Expired")
+                reasons.append(f"Valid Until {expiry} is before the decision date")
+        days = quote["lead_time_days"]
+        if max_lead_days is not None and days > max_lead_days:
+            states.append("Late")
+            reasons.append(
+                f"Lead time of {days} days exceeds the {max_lead_days}-day limit"
+            )
+
+        offer["status"] = " / ".join(states) if states else "Eligible"
+        offer["reasons"] = "; ".join(reasons)
+        (excluded if states else eligible).append(offer)
+
+    if len(eligible) > 1:
+        score_quotes(eligible, price_weight)
+        eligible = rank_by_score(eligible)
+        for rank, offer in enumerate(eligible, start=1):
+            offer["rank"] = rank
+
+    return EligibilityResult(
+        qty,
+        priority,
+        price_weight,
+        decision_date,
+        max_lead_days,
+        eligible + excluded,
+        rates,
+        summarize_eligibility(eligible),
+    )
+
+
+def _offer_label(offer):
+    return f"Row {offer['source_row']}: {offer['supplier']}"
+
+
+def summarize_eligibility(eligible):
+    if not eligible:
+        return [("Outcome", "No eligible offers. No recommendation.")]
+    if len(eligible) == 1:
+        return [
+            (
+                "Outcome",
+                "One eligible offer. Competitive score and savings are unavailable.",
+            ),
+            ("Eligible Offer", _offer_label(eligible[0])),
+            ("Eligible Cost (KWD)", eligible[0]["total_cost"]),
+        ]
+
+    best_score = eligible[0]["score"]
+    lowest_cost = min(offer["total_cost"] for offer in eligible)
+    highest_cost = max(offer["total_cost"] for offer in eligible)
+    shortest_lead = min(offer["lead_time_days"] for offer in eligible)
+    return [
+        (
+            "Best Overall",
+            _names(
+                [
+                    _offer_label(offer)
+                    for offer in eligible
+                    if offer["score"] == best_score
+                ]
+            ),
+        ),
+        ("Best Score", best_score),
+        (
+            "Cheapest",
+            _names(
+                [
+                    _offer_label(offer)
+                    for offer in eligible
+                    if math.isclose(offer["total_cost"], lowest_cost, abs_tol=1e-6)
+                ]
+            ),
+        ),
+        ("Lowest Total Cost (KWD)", lowest_cost),
+        (
+            "Fastest",
+            _names(
+                [
+                    _offer_label(offer)
+                    for offer in eligible
+                    if offer["lead_time_days"] == shortest_lead
+                ]
+            ),
+        ),
+        ("Shortest Lead Time (Days)", shortest_lead),
+        ("Max Savings vs. Highest (KWD)", highest_cost - lowest_cost),
+    ]
+
+
+def eligibility_conditions(result):
+    return [
+        (
+            "Decision Date",
+            result.decision_date.isoformat() if result.decision_date else "Off",
+        ),
+        ("Maximum Lead Time (Days)", result.max_lead_days or "Off"),
+        ("Requested Quantity", result.quantity),
+        ("Priority", result.priority),
+        ("Price Weight %", result.price_weight),
+        ("Lead Time Weight %", 100 - result.price_weight),
+    ]
+
+
+def print_eligibility(result):
+    print("\nQUOTE ELIGIBILITY")
+    for label, value in eligibility_conditions(result):
+        print(f"   {label}: {value}")
+    for currency, rate in sorted(result.rates.items()):
+        print(f"   Rate: 1 {currency} = {rate} {BASE_CURRENCY}")
+
+    for offer in result.offers:
+        line = f"{_offer_label(offer)} | {offer['status']}"
+        if offer["reasons"]:
+            line += f" ({offer['reasons']})"
+        line += f" | Valid Until: {offer.get('valid_until') or 'Unknown'}"
+        line += f" | {offer['lead_time_days']} day(s) | {offer['total_cost']:.3f} KWD"
+        if offer["rank"] is not None:
+            line += f" | Rank #{offer['rank']} | Score {offer['score']:.1f}"
+        print(line)
+
+    print("\nELIGIBLE OFFER SUMMARY")
+    for label, value in result.summary:
+        if label.endswith("(KWD)"):
+            value = f"{value:.3f}"
+        elif label == "Best Score":
+            value = f"{value:.1f}"
+        print(f"   {label}: {value}")
 
 
 def _save_workbook(workbook, filename):
@@ -423,6 +594,95 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     return filename
 
 
+def export_eligibility_to_excel(result):
+    """Save a fixed record of the same evaluation shown in the terminal."""
+    created_at = datetime.now().replace(microsecond=0)
+    wb = Workbook()
+    summary = wb.active
+    assert summary is not None
+    summary.title = "Eligibility"
+    summary.append(["Quote Eligibility", "Fixed evaluation"])
+    summary.append(["Created At (Local Time)", created_at])
+    summary["B2"].number_format = "yyyy-mm-dd hh:mm:ss"
+    for label, value in eligibility_conditions(result) + result.summary:
+        summary.append([label, value])
+        cell = summary.cell(row=summary.max_row, column=2)
+        cell.alignment = Alignment(wrap_text=True)
+        if label.endswith("(KWD)"):
+            cell.number_format = "0.000"
+        elif label == "Best Score":
+            cell.number_format = "0.0"
+    summary.column_dimensions["A"].width = 36
+    summary.column_dimensions["B"].width = 76
+
+    offers = wb.create_sheet("Offer Outcomes")
+    offers.append(
+        [
+            "Input Row",
+            "Supplier",
+            "Status",
+            "Reasons",
+            "Valid Until",
+            "Lead Time (Days)",
+            "Currency",
+            "Unit Price",
+            "Delivery Cost",
+            "Rate to KWD",
+            "Total Cost (KWD)",
+            "Rank",
+            "Score",
+        ]
+    )
+    for offer in result.offers:
+        currency = offer.get("currency", BASE_CURRENCY)
+        expiry = offer.get("valid_until")
+        offers.append(
+            [
+                offer["source_row"],
+                offer["supplier"],
+                offer["status"],
+                offer["reasons"],
+                expiry.isoformat() if expiry else "Unknown",
+                offer["lead_time_days"],
+                currency,
+                offer["unit_price"],
+                offer["delivery_cost"],
+                result.rates[currency],
+                offer["total_cost"],
+                offer["rank"],
+                offer["score"],
+            ]
+        )
+        row = offers.max_row
+        offers[f"B{row}"].data_type = "s"
+        offers[f"D{row}"].alignment = Alignment(wrap_text=True)
+        for column in ("H", "I", "K"):
+            offers[f"{column}{row}"].number_format = "0.000"
+        offers[f"M{row}"].number_format = "0.0"
+    offers.freeze_panes = "A2"
+    offers.auto_filter.ref = offers.dimensions
+    for column, width in enumerate(
+        (13, 28, 23, 64, 16, 18, 12, 14, 16, 16, 19, 10, 10), start=1
+    ):
+        offers.column_dimensions[get_column_letter(column)].width = width
+
+    rates = wb.create_sheet(RATES_SHEET)
+    rates.append(["Currency", "KWD per 1 unit"])
+    for currency, rate in sorted(result.rates.items()):
+        rates.append([currency, rate])
+    rates.column_dimensions["B"].width = 20
+
+    for sheet in (summary, offers, rates):
+        for cell in sheet[1]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill("solid", fgColor=HEADER_COLOR)
+
+    filename = _save_workbook(wb, f"quote_eligibility_{created_at:%Y%m%d_%H%M%S}.xlsx")
+    open_workbook(filename)
+    print(f"\nExcel eligibility report saved: {filename}")
+    return filename
+
+
 def open_workbook(filename):
     """Open a file in its default app (Excel on Windows)."""
     open_file = getattr(os, "startfile", None)
@@ -446,7 +706,7 @@ def create_template(folder="."):
     for cell in ws[1]:
         cell.font = Font(bold=True)
         cell.fill = header_fill
-    for letter, width in zip("ABCDE", (28, 14, 16, 18, 12), strict=True):
+    for letter, width in zip("ABCDEF", (28, 14, 16, 18, 12, 17), strict=True):
         ws.column_dimensions[letter].width = width
     ws.freeze_panes = "A2"
 
@@ -508,6 +768,7 @@ def create_template(folder="."):
     )
     currency_rule.add(f"E2:E{last}")
     ws.add_data_validation(currency_rule)
+    ws.column_dimensions["F"].number_format = "yyyy-mm-dd"
 
     notes = wb.create_sheet("Instructions")
     notes.column_dimensions["A"].width = 90
@@ -520,9 +781,10 @@ def create_template(folder="."):
         "4. Currency is the 3-letter code of the quote (USD, EUR, SAR...). Leave it empty for KWD.",
         "   Unit Price and Delivery Cost are both in that currency.",
         "   The program asks for the exchange rate of each currency to KWD.",
-        "5. At least 2 suppliers are needed for a comparison.",
-        "6. Do not change the headers in row 1.",
-        "7. Save the file, then go back to the program and press Enter.",
+        "5. Valid Until is optional. Enter an Excel date without a time or YYYY-MM-DD.",
+        "6. At least 2 suppliers are needed for a comparison.",
+        "7. Do not change the headers in row 1.",
+        "8. Save the file, then go back to the program and press Enter.",
     ]:
         notes.append([line])
     notes["A1"].font = Font(bold=True, size=12)
@@ -530,6 +792,20 @@ def create_template(folder="."):
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     name = f"quote_template_{timestamp}.xlsx"
     return _save_workbook(wb, Path(folder) / name)
+
+
+def parse_optional_date(value):
+    """Parse a blank, a date-only Excel value, or an ISO calendar date."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if type(value) is date:
+        return value
+    # Excel stores dates as datetimes at midnight.
+    if isinstance(value, date) and value.time() == time.min:
+        return value.date()
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
+        return date.fromisoformat(value)
+    raise ValueError("Enter a date without a time in YYYY-MM-DD format.")
 
 
 def _to_number(value):
@@ -562,20 +838,27 @@ def _read_quotes_from_excel(filename):
     assert ws is not None
 
     headers = [
-        str(cell.value).strip().lower() if cell.value is not None else ""
-        for cell in ws[1][: len(TEMPLATE_HEADERS)]
+        str(cell.value).strip().casefold() if cell.value is not None else ""
+        for cell in ws[1]
     ]
-    headers += [""] * (len(TEMPLATE_HEADERS) - len(headers))
-    if headers == [h.lower() for h in TEMPLATE_HEADERS]:
-        has_currency = True
-    elif headers[: len(LEGACY_TEMPLATE_HEADERS)] == [
-        h.lower() for h in LEGACY_TEMPLATE_HEADERS
-    ]:
-        has_currency = False  # a v1.4/v1.5 template: every price is in KWD
-    else:
+    while headers and not headers[-1]:
+        headers.pop()
+    layout = next(
+        (
+            columns
+            for columns in TEMPLATE_LAYOUTS.values()
+            if headers == [column.casefold() for column in columns]
+        ),
+        None,
+    )
+    if layout is None:
+        expected = "\n".join(
+            f"{version}: {' | '.join(columns)}"
+            for version, columns in TEMPLATE_LAYOUTS.items()
+        )
         return (
             [],
-            ["This file doesn't match the template (check the headers in row 1)."],
+            [f"This file doesn't match the template. Expected columns:\n{expected}"],
             [],
             False,
         )
@@ -584,15 +867,15 @@ def _read_quotes_from_excel(filename):
     seen = {}
     formula_sheet = None
     needs_recalculation = False
+    formula_columns = (2, 3, 4, 6) if layout == TEMPLATE_HEADERS else (2, 3, 4)
     for row_number, row in enumerate(
-        ws.iter_rows(min_row=2, max_col=5, values_only=True), start=2
+        ws.iter_rows(min_row=2, max_col=len(layout), values_only=True), start=2
     ):
-        row = tuple(row) + (None,) * (5 - len(row))
-        name, price, delivery, lead, currency = row
-        if not has_currency:
-            currency = None
+        name, price, delivery, lead, currency, valid_until = row + (None,) * (
+            len(TEMPLATE_HEADERS) - len(layout)
+        )
         missing_columns = [
-            column for column, value in enumerate(row[1:4], start=2) if value is None
+            column for column in formula_columns if row[column - 1] is None
         ]
         if missing_columns:
             if formula_sheet is None:
@@ -608,15 +891,12 @@ def _read_quotes_from_excel(filename):
                 for cell in missing_formulas:
                     errors.append(
                         f"Row {row_number}, column {cell.column_letter} "
-                        f"({TEMPLATE_HEADERS[cell.column - 1]}): formula has no saved "
+                        f"({layout[cell.column - 1]}): formula has no saved "
                         "result. Recalculate and save in Excel."
                     )
                 continue
 
-        if all(
-            v is None or str(v).strip() == ""
-            for v in (name, price, delivery, lead, currency)
-        ):
+        if all(v is None or str(v).strip() == "" for v in row):
             continue  # empty row
 
         name = str(name).strip() if name is not None else ""
@@ -640,6 +920,12 @@ def _read_quotes_from_excel(filename):
             row_errors.append("lead time must be a whole number of days (1 or more)")
         if currency_code is None:
             row_errors.append("currency must be a 3-letter code such as USD")
+        try:
+            expiry = parse_optional_date(valid_until)
+        except ValueError:
+            row_errors.append(
+                "column F (Valid Until) must be a date in YYYY-MM-DD without a time"
+            )
 
         if row_errors:
             errors.append(f"Row {row_number}: " + ", ".join(row_errors))
@@ -659,6 +945,8 @@ def _read_quotes_from_excel(filename):
                 "delivery_cost": delivery_cost,
                 "lead_time_days": int(lead_days),
                 "currency": currency_code,
+                "valid_until": expiry,
+                "source_row": row_number,
             }
         )
 
@@ -754,6 +1042,44 @@ def get_priority():
         if 0 <= weight <= 100:
             return "Custom", weight
         print("Price weight must be between 0 and 100!")
+
+
+def get_eligibility_conditions():
+    """Ask for independent validity and delivery checks for this evaluation."""
+    while True:
+        validity = input("Check quote validity? [y/N]: ").strip().lower()
+        if validity in ("", "n", "no", "y", "yes"):
+            break
+        print("Enter y or n.")
+
+    decision_date = None
+    if validity in ("y", "yes"):
+        today = date.today()
+        while True:
+            answer = input(f"Decision date (YYYY-MM-DD) [Enter = {today}]: ").strip()
+            try:
+                decision_date = parse_optional_date(answer) or today
+            except ValueError:
+                print("Enter a valid decision date in YYYY-MM-DD format.")
+                continue
+            if decision_date >= today:
+                break
+            print(f"Warning: {decision_date} is before today's date ({today}).")
+            confirm = input("Use this past decision date? [y/N]: ").strip().lower()
+            if confirm in ("y", "yes"):
+                break
+
+    while True:
+        answer = input("Maximum lead time in days [Enter = no limit]: ").strip()
+        if not answer:
+            return decision_date, None
+        try:
+            max_lead_days = int(answer)
+        except ValueError:
+            max_lead_days = 0
+        if max_lead_days > 0:
+            return decision_date, max_lead_days
+        print("Enter a whole number of days (1 or more).")
 
 
 def get_rates(quotes, known=None):
@@ -852,6 +1178,15 @@ def get_custom_quotes():
             except ValueError:
                 print("Please enter a valid number of days!")
 
+        while True:
+            answer = input("Valid Until (YYYY-MM-DD) [Enter = unknown]: ").strip()
+            try:
+                valid_until = parse_optional_date(answer)
+            except ValueError:
+                print("Enter a valid expiry date in YYYY-MM-DD format.")
+                continue
+            break
+
         custom_quotes.append(
             {
                 "supplier": name,
@@ -859,10 +1194,66 @@ def get_custom_quotes():
                 "delivery_cost": delivery_cost,
                 "lead_time_days": lead_time,
                 "currency": currency,
+                "valid_until": valid_until,
             }
         )
 
     return custom_quotes
+
+
+def print_comparison(quotes, sorted_quotes, qty, priority, price_weight):
+    lead_weight = 100 - price_weight
+    print("\n" + "=" * LINE_WIDTH)
+    print(f"📊 QUOTATION COMPARISON SUMMARY (Requested Qty: {qty})")
+    print(f"   Priority: {priority} (Price {price_weight}% / Lead Time {lead_weight}%)")
+    rate_line = format_rates(quotes)
+    if rate_line:
+        print(f"   Rates: {rate_line}")
+    print("=" * LINE_WIDTH)
+    print(
+        f"{'Rank':<6}{'Supplier':<15}{'Cur':<5}{'Unit Price':<12}{'Delivery':<11}"
+        f"{'Days':<6}{'Score':<7}{'Total Cost'}"
+    )
+    print("-" * LINE_WIDTH)
+
+    for index, q in enumerate(sorted_quotes, start=1):
+        print(
+            f"#{index:<5}"
+            f"{q['supplier'][:14]:<15}"
+            f"{q.get('currency', BASE_CURRENCY):<5}"
+            f"{q['unit_price']:<12.3f}"
+            f"{q['delivery_cost']:<11.3f}"
+            f"{q['lead_time_days']:<6}"
+            f"{q['score']:<7.1f}"
+            f"{q['total_cost']:.3f} {BASE_CURRENCY}"
+        )
+
+    best = sorted_quotes[0]
+    cheapest = min(quotes, key=lambda q: q["total_cost"])
+    fastest = min(quotes, key=lambda q: q["lead_time_days"])
+    most_expensive = max(quotes, key=lambda q: q["total_cost"])
+    savings = most_expensive["total_cost"] - cheapest["total_cost"]
+
+    best_names = tied_with(sorted_quotes, "score", best["score"])
+    cheapest_names = tied_with(quotes, "total_cost", cheapest["total_cost"])
+    fastest_names = tied_with(quotes, "lead_time_days", fastest["lead_time_days"])
+
+    print("-" * LINE_WIDTH)
+    print(
+        f"🏆 Best Overall : {_names(best_names)} "
+        f"(score {best['score']:.1f}, {priority} {price_weight}/{lead_weight})"
+    )
+    print(
+        f"💰 Best Price   : {_names(cheapest_names)} ({cheapest['total_cost']:.3f} KWD)"
+    )
+    print(
+        f"⚡ Fastest Lead : {_names(fastest_names)} "
+        f"({fastest['lead_time_days']} day(s))"
+    )
+    print(f"📉 Max Savings  : {savings:.3f} KWD (vs. {most_expensive['supplier']})")
+    if len(best_names) > 1:
+        print("   Equal scores are ranked by lower total cost, then fewer days.")
+    print("=" * LINE_WIDTH + "\n")
 
 
 def main():
@@ -913,79 +1304,24 @@ def _run_cli():
                 continue
 
             priority, price_weight = get_priority()
-            lead_weight = 100 - price_weight
-
-            for quote in quotes:
-                quote["total_cost"] = calculate_total(quote, qty)
-            score_quotes(quotes, price_weight)
-            sorted_quotes = rank_by_score(quotes)
-
-            print("\n" + "=" * LINE_WIDTH)
-            print(f"📊 QUOTATION COMPARISON SUMMARY (Requested Qty: {qty})")
-            print(
-                f"   Priority: {priority} "
-                f"(Price {price_weight}% / Lead Time {lead_weight}%)"
-            )
-            rate_line = format_rates(quotes)
-            if rate_line:
-                print(f"   Rates: {rate_line}")
-            print("=" * LINE_WIDTH)
-            print(
-                f"{'Rank':<6}{'Supplier':<15}{'Cur':<5}{'Unit Price':<12}{'Delivery':<11}"
-                f"{'Days':<6}{'Score':<7}{'Total Cost'}"
-            )
-            print("-" * LINE_WIDTH)
-
-            for index, q in enumerate(sorted_quotes, start=1):
-                print(
-                    f"#{index:<5}"
-                    f"{q['supplier'][:14]:<15}"
-                    f"{q.get('currency', BASE_CURRENCY):<5}"
-                    f"{q['unit_price']:<12.3f}"
-                    f"{q['delivery_cost']:<11.3f}"
-                    f"{q['lead_time_days']:<6}"
-                    f"{q['score']:<7.1f}"
-                    f"{q['total_cost']:.3f} {BASE_CURRENCY}"
+            decision_date, max_lead_days = get_eligibility_conditions()
+            eligibility = None
+            if decision_date is not None or max_lead_days is not None:
+                eligibility = evaluate_eligibility(
+                    quotes, qty, priority, price_weight, decision_date, max_lead_days
                 )
-
-            best = sorted_quotes[0]
-            cheapest = min(quotes, key=lambda q: q["total_cost"])
-            fastest = min(quotes, key=lambda q: q["lead_time_days"])
-            most_expensive = max(quotes, key=lambda q: q["total_cost"])
-            savings = most_expensive["total_cost"] - cheapest["total_cost"]
-
-            best_names = tied_with(sorted_quotes, "score", best["score"])
-            cheapest_names = tied_with(quotes, "total_cost", cheapest["total_cost"])
-            fastest_names = tied_with(
-                quotes, "lead_time_days", fastest["lead_time_days"]
-            )
-
-            print("-" * LINE_WIDTH)
-            print(
-                f"🏆 Best Overall : {_names(best_names)} "
-                f"(score {best['score']:.1f}, {priority} {price_weight}/{lead_weight})"
-            )
-            print(
-                f"💰 Best Price   : {_names(cheapest_names)} "
-                f"({cheapest['total_cost']:.3f} KWD)"
-            )
-            print(
-                f"⚡ Fastest Lead : {_names(fastest_names)} "
-                f"({fastest['lead_time_days']} day(s))"
-            )
-            print(
-                f"📉 Max Savings  : {savings:.3f} KWD (vs. {most_expensive['supplier']})"
-            )
-            if len(best_names) > 1:
-                print(
-                    "   Equal scores are ranked by lower total cost, then fewer days."
-                )
-            print("=" * LINE_WIDTH + "\n")
+                print_eligibility(eligibility)
+            else:
+                for quote in quotes:
+                    quote["total_cost"] = calculate_total(quote, qty)
+                score_quotes(quotes, price_weight)
+                sorted_quotes = rank_by_score(quotes)
+                print_comparison(quotes, sorted_quotes, qty, priority, price_weight)
 
             while True:
                 decision_make = (
                     input(
-                        "Press (0) for new quantity | (m) to change suppliers | (e) to exit | (x) to export to Excel: "
+                        "Press (0) for new quantity/conditions | (m) to change suppliers | (e) to exit | (x) to export to Excel: "
                     )
                     .strip()
                     .lower()
@@ -993,7 +1329,10 @@ def _run_cli():
 
                 if decision_make == "x":
                     try:
-                        export_to_excel(sorted_quotes, qty, price_weight)
+                        if eligibility is None:
+                            export_to_excel(sorted_quotes, qty, price_weight)
+                        else:
+                            export_eligibility_to_excel(eligibility)
                     except OSError as error:
                         print(f"\n{error}")
                     continue

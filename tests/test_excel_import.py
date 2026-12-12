@@ -80,6 +80,8 @@ def test_reads_filled_template(tmp_path):
         "delivery_cost": 5.0,
         "lead_time_days": 3,
         "currency": "KWD",
+        "valid_until": None,
+        "source_row": 2,
     }
     assert calculate_total(quotes[1], 500) == 1210.0
 
@@ -161,7 +163,7 @@ def test_rejects_file_with_changed_headers(tmp_path):
     quotes, errors, _ = read_quotes_from_excel(path)
 
     assert quotes == []
-    assert "headers" in errors[0]
+    assert "Expected columns:" in errors[0]
 
 
 def test_cli_can_go_back_after_repeated_uncached_delivery_formula(
@@ -247,6 +249,8 @@ def test_cli_retries_same_workbook_in_place_after_delivery_formula_is_saved(
             ("Fill in your suppliers", recalculate_and_save),
             ("Quantity", lambda: "10"),
             ("Request priority", lambda: ""),
+            ("Check quote validity", lambda: ""),
+            ("Maximum lead time", lambda: ""),
             ("export to Excel", lambda: "e"),
         ]
     )

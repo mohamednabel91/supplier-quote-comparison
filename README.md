@@ -42,6 +42,8 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Total Landed Cost Calculation
 
+✅ Optional Quote Validity and Lead-Time Checks
+
 ✅ Weighted Scoring (Normal / Urgent / Custom)
 
 ✅ Supplier Ranking by Score
@@ -57,6 +59,21 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Quote Eligibility (v1.7.0)
+
+Check whether an offer is still valid and can arrive within your lead-time limit before it affects the ranking.
+
+1. Enter **Valid Until** manually or in the last column of the Excel template. Use YYYY-MM-DD or an Excel date without a time. Leave it blank if the date is unknown. Lead time is required.
+2. After entering the quantity and priority, choose whether to check validity. Press Enter at the decision date prompt to use today's date, or enter another date. A past decision date requires explicit confirmation.
+3. Enter a positive whole number for the maximum lead time, or press Enter to skip it. Use the same basis for days as the quotes. Either check can be used on its own. An offer can expire on the decision date or reach the lead-time limit and still qualify.
+4. Review the **Quote Eligibility** section. Each offer keeps its original input row so repeated names are distinguishable. When validity is checked, a missing date is marked **Unconfirmed** and a date before the decision date is marked **Expired**. A row shows every applicable reason.
+
+Only eligible offers affect the score, cheapest and fastest results, and savings. Two or more eligible offers are ranked by score, total cost, lead time, then input order. All top-score ties are listed. A single eligible offer shows its cost, with competitive scoring and savings unavailable. Zero eligible offers produce no recommendation.
+
+Press **x** to save the displayed evaluation as a fixed-value **quote_eligibility_YYYYMMDD_HHMMSS.xlsx** report. It includes the creation time, conditions, quantity, weights, exchange rates, and all offer outcomes. Exports in the same second get a numeric suffix. To change the conditions, run a new evaluation and export again. With both checks off, **x** still exports the interactive comparison workbook.
 
 ---
 
@@ -104,7 +121,7 @@ Rank  Supplier       Cur  Unit Price  Delivery   Days  Score  Total Cost
 
 ![Excel report with currency and rate columns](screenshots/currency_excel_report.png)
 
-Templates made by v1.4 and v1.5 (no Currency column) still import, and their prices are read as KWD.
+Templates made by v1.4 and v1.5 (no Currency column) still import, and their prices are read as KWD. v1.6 templates keep their Currency column. All three supported layouts are checked before quote rows are read.
 
 ---
 
@@ -167,7 +184,7 @@ The template has number checks built in (price above 0, delivery 0 or more, whol
 - Rows with a missing name or invalid numbers are listed by row number, so you can fix them and press Enter again
 - Empty rows are skipped, and an empty delivery cost counts as free delivery
 - Repeated supplier names are flagged
-- At least 2 suppliers are required
+- Lead time is required, and at least 2 offer rows are required
 
 ```text
 ❌ Please fix these rows, save, and press Enter again:
@@ -206,10 +223,10 @@ quote_comparison_20261128_102455.xlsx
 2. Enter the exchange rate of any quote that isn't in KWD.
 3. Enter required quantity.
 4. Choose the request priority (Normal, Urgent, or Custom).
-5. The system calculates total landed cost in KWD and a weighted score for each supplier.
-6. Suppliers are ranked by score.
-7. Review the best overall, cheapest, and fastest options.
-8. Export the comparison to Excel if needed.
+5. Optionally check quote validity or set a maximum lead time.
+6. The system calculates total landed cost in KWD and ranks eligible offers when there are at least two.
+7. Review the results and any eligibility reasons.
+8. Export to Excel if needed.
 
 ---
 
@@ -295,6 +312,14 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.7.0
+
+- Added optional quote expiry dates and independent validity and lead-time checks.
+- Only eligible offers affect competitive scores, cheapest and fastest results, and savings.
+- Added a fixed-value Excel eligibility report with the reasons for every offer and a unique filename on repeated exports.
+- Kept the interactive Excel comparison for requests without eligibility checks.
+- The Excel reader accepts the v1.4/v1.5, v1.6, and v1.7 layouts and lists the expected columns when the headers do not match.
 
 ### v1.6.0
 
