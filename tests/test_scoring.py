@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
-import supplier_quote_comparison as sqc
-from supplier_quote_comparison import (
-    PRIORITY_PRESETS,
+import quote_comparison
+from quote_comparison import cli, config, eligibility, pricing
+from quote_comparison.config import PRIORITY_PRESETS
+from quote_comparison.pricing import (
     calculate_total,
     rank_by_score,
     score_quotes,
@@ -54,7 +55,7 @@ SAMPLE_DATE = date(2026, 12, 12)
 
 
 def test_load_sample_quotes_uses_fresh_rows_and_relative_dates():
-    quotes = sqc.load_sample_quotes(SAMPLE_DATE)
+    quotes = config.load_sample_quotes(SAMPLE_DATE)
     assert [
         (
             quote["currency"],
@@ -80,7 +81,7 @@ def test_load_sample_quotes_uses_fresh_rows_and_relative_dates():
         date(2026, 12, 7),
     ]
     quotes[0]["unit_price"] = 99
-    later = sqc.load_sample_quotes(SAMPLE_DATE + timedelta(days=1))
+    later = config.load_sample_quotes(SAMPLE_DATE + timedelta(days=1))
     assert later[0]["unit_price"] == 2.500
     assert later[0]["valid_until"] == date(2027, 1, 12)
     assert later[-1]["valid_until"] == date(2026, 12, 8)
@@ -95,7 +96,9 @@ def test_load_sample_quotes_uses_fresh_rows_and_relative_dates():
     ids=["normal", "urgent"],
 )
 def test_sample_quotes_without_filters(priority, expected_order, expected_score):
-    quotes = sqc.apply_rates(sqc.load_sample_quotes(SAMPLE_DATE), sqc.SAMPLE_RATES)
+    quotes = pricing.apply_rates(
+        config.load_sample_quotes(SAMPLE_DATE), config.SAMPLE_RATES
+    )
     for quote in quotes:
         quote["total_cost"] = calculate_total(quote, 500)
     _, price_weight = PRIORITY_PRESETS[priority]
@@ -115,9 +118,11 @@ def test_sample_quotes_without_filters(priority, expected_order, expected_score)
     ids=["normal-valid", "normal-with-cap", "urgent-valid", "urgent-with-cap"],
 )
 def test_sample_quotes_with_validity(priority, max_days, winner, score):
-    quotes = sqc.apply_rates(sqc.load_sample_quotes(SAMPLE_DATE), sqc.SAMPLE_RATES)
+    quotes = pricing.apply_rates(
+        config.load_sample_quotes(SAMPLE_DATE), config.SAMPLE_RATES
+    )
     label, price_weight = PRIORITY_PRESETS[priority]
-    result = sqc.evaluate_eligibility(
+    result = eligibility.evaluate_eligibility(
         quotes, 500, label, price_weight, SAMPLE_DATE, max_days
     )
 
@@ -147,7 +152,7 @@ def test_sample_rate_defaults_preserve_rates_entered_in_other_modes(
             "currency": "USD",
         },
     ]
-    monkeypatch.setattr(sqc, "get_custom_quotes", lambda: custom_quotes)
+    monkeypatch.setattr(cli, "get_custom_quotes", lambda: custom_quotes)
     replies = iter(
         ("2", "0.3200", "500", "", "", "", "m", "1", "", "", "", "500", "", "", "", "e")
     )
@@ -160,7 +165,7 @@ def test_sample_rate_defaults_preserve_rates_entered_in_other_modes(
 
     monkeypatch.setattr("builtins.input", answer)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
     assert exit_info.value.code is None
     assert rate_prompts == [
         "1 USD = ? KWD: ",
@@ -195,7 +200,7 @@ def test_sample_only_remembers_typed_exchange_rates(
             "currency": "USD",
         },
     ]
-    monkeypatch.setattr(sqc, "get_custom_quotes", lambda: custom_quotes)
+    monkeypatch.setattr(cli, "get_custom_quotes", lambda: custom_quotes)
     replies = iter(
         (
             "1",
@@ -225,7 +230,7 @@ def test_sample_only_remembers_typed_exchange_rates(
 
     monkeypatch.setattr("builtins.input", answer)
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
     assert exit_info.value.code is None
     assert rate_prompts == [
         "1 EUR = ? KWD [Enter = 0.3330]: ",
@@ -287,15 +292,15 @@ def test_tied_with_finds_equal_costs_and_lead_times():
 
 
 def test_docstring_version_matches_version_constant():
-    source = Path(sqc.__file__).read_text(encoding="utf-8")
+    source = Path(quote_comparison.__file__).read_text(encoding="utf-8")
     match = re.search(r"^Version: (\S+)$", source, re.MULTILINE)
-    assert match and match.group(1) == sqc.__version__
+    assert match and match.group(1) == quote_comparison.__version__
 
 
 def ask(monkeypatch, answers):
     replies = iter(answers)
     monkeypatch.setattr("builtins.input", lambda prompt="": next(replies))
-    return sqc.get_priority()
+    return cli.get_priority()
 
 
 def test_priority_enter_means_normal(monkeypatch):
@@ -328,7 +333,7 @@ def test_cli_exits_cleanly_on_end_of_input(monkeypatch, capsys, answers, end_inp
     monkeypatch.setattr("builtins.input", answer)
 
     with pytest.raises(SystemExit) as exit_info:
-        sqc.main()
+        cli.main()
 
     output = capsys.readouterr()
     assert exit_info.value.code == 0
