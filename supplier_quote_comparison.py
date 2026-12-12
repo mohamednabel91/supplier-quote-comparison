@@ -17,7 +17,7 @@ highlights the best overall, cheapest, and fastest options. Quotes can be
 in any currency; totals are converted to KWD with rates the user enters.
 
 Author: Mohamed Nabel
-Version: 1.7.0
+Version: 1.7.1
 """
 
 import math
@@ -25,9 +25,10 @@ import os
 import re
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from itertools import count
 from pathlib import Path
+from textwrap import fill
 from typing import Literal
 
 from openpyxl import Workbook, load_workbook
@@ -37,7 +38,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from openpyxl.worksheet.datavalidation import DataValidation
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 
 # Request priority presets: (name, price weight %). Lead time gets the rest.
 PRIORITY_PRESETS = {
@@ -88,39 +89,71 @@ TEMPLATE_LAYOUTS = {
 TEMPLATE_ROWS = 200  # rows that get number validation in the template
 RATES_SHEET = "Exchange Rates"
 
-# Five suppliers with different trade-offs, so Normal and Urgent pick different winners
+# Sample rates in KWD per unit. The user may replace them during the session.
+SAMPLE_RATES = {"USD": 0.3070, "EUR": 0.3330, "SAR": 0.0818}
+# Six offers in four currencies; C has no Valid Until and F has expired,
+# so every eligibility status appears.
 sample_quotes = [
     {
         "supplier": "Supplier A",
+        "currency": "KWD",
         "unit_price": 2.500,
         "delivery_cost": 5.000,
         "lead_time_days": 3,
+        "validity_days": 30,
     },
     {
         "supplier": "Supplier B",
-        "unit_price": 2.400,
-        "delivery_cost": 10.000,
+        "currency": "USD",
+        "unit_price": 7.800,
+        "delivery_cost": 30.00,
         "lead_time_days": 6,
+        "validity_days": 21,
     },
     {
         "supplier": "Supplier C",
-        "unit_price": 2.600,
-        "delivery_cost": 0.000,
+        "currency": "EUR",
+        "unit_price": 7.800,
+        "delivery_cost": 0.00,
         "lead_time_days": 2,
+        "validity_days": None,
     },
     {
         "supplier": "Supplier D",
-        "unit_price": 2.450,
-        "delivery_cost": 15.000,
+        "currency": "SAR",
+        "unit_price": 30.000,
+        "delivery_cost": 180.00,
         "lead_time_days": 4,
+        "validity_days": 14,
     },
     {
         "supplier": "Supplier E",
+        "currency": "KWD",
         "unit_price": 2.700,
         "delivery_cost": 0.000,
         "lead_time_days": 1,
+        "validity_days": 10,
+    },
+    {
+        "supplier": "Supplier F",
+        "currency": "USD",
+        "unit_price": 7.000,
+        "delivery_cost": 0.00,
+        "lead_time_days": 5,
+        "validity_days": -5,
     },
 ]
+
+
+def load_sample_quotes(today):
+    """Build fresh sample offers with expiration dates relative to today."""
+    quotes = []
+    for sample in sample_quotes:
+        quote = sample.copy()
+        days = quote.pop("validity_days")
+        quote["valid_until"] = None if days is None else today + timedelta(days=days)
+        quotes.append(quote)
+    return quotes
 
 
 def calculate_total(quote, qty):
@@ -343,30 +376,120 @@ def eligibility_conditions(result):
     ]
 
 
-def print_eligibility(result):
-    print("\nQUOTE ELIGIBILITY")
-    for label, value in eligibility_conditions(result):
-        print(f"   {label}: {value}")
-    for currency, rate in sorted(result.rates.items()):
-        print(f"   Rate: 1 {currency} = {rate} {BASE_CURRENCY}")
-
-    for offer in result.offers:
-        line = f"{_offer_label(offer)} | {offer['status']}"
+def _print_eligibility_table(offers):
+    columns = "{:<4} {:<4} {:<14} {:<4} {:<11} {:<5} {:<6} {}"
+    print(
+        columns.format(
+            "Rank",
+            "Row",
+            "Supplier",
+            "Cur",
+            "Valid Until",
+            "Days",
+            "Score",
+            "Total Cost",
+        )
+    )
+    print("-" * LINE_WIDTH)
+    for offer in offers:
+        rank = f"#{offer['rank']}" if offer["rank"] is not None else "-"
+        score = f"{offer['score']:.1f}" if offer["score"] is not None else "-"
+        row = columns.format(
+            rank,
+            offer["source_row"],
+            offer["supplier"][:14],
+            offer.get("currency", BASE_CURRENCY),
+            str(offer.get("valid_until") or "Unknown"),
+            offer["lead_time_days"],
+            score,
+            f"{offer['total_cost']:.3f} {BASE_CURRENCY}",
+        )
+        print(
+            row
+            if len(row) <= LINE_WIDTH
+            else fill(row, width=LINE_WIDTH, subsequent_indent="   ")
+        )
         if offer["reasons"]:
-            line += f" ({offer['reasons']})"
-        line += f" | Valid Until: {offer.get('valid_until') or 'Unknown'}"
-        line += f" | {offer['lead_time_days']} day(s) | {offer['total_cost']:.3f} KWD"
-        if offer["rank"] is not None:
-            line += f" | Rank #{offer['rank']} | Score {offer['score']:.1f}"
-        print(line)
+            statuses = offer["status"].split(" / ")
+            reasons = offer["reasons"].split("; ")
+            for status, reason in zip(statuses, reasons, strict=True):
+                print(
+                    fill(
+                        f"   ↳ {status}: {reason}",
+                        width=LINE_WIDTH,
+                        subsequent_indent="      ",
+                    )
+                )
 
-    print("\nELIGIBLE OFFER SUMMARY")
-    for label, value in result.summary:
-        if label.endswith("(KWD)"):
-            value = f"{value:.3f}"
-        elif label == "Best Score":
-            value = f"{value:.1f}"
-        print(f"   {label}: {value}")
+
+def print_eligibility(result):
+    eligible = [offer for offer in result.offers if offer["status"] == "Eligible"]
+    excluded = [offer for offer in result.offers if offer["status"] != "Eligible"]
+    lead_weight = 100 - result.price_weight
+    max_lead = (
+        f"{result.max_lead_days} day(s)" if result.max_lead_days is not None else "Off"
+    )
+
+    print("\n" + "=" * LINE_WIDTH)
+    for line in (
+        f"✅ QUOTE ELIGIBILITY (Requested Qty: {result.quantity})",
+        f"   Priority: {result.priority} (Price {result.price_weight}% / Lead Time {lead_weight}%)",
+        f"   Decision Date: {result.decision_date or 'Off'}  |  Max Lead Time: {max_lead}",
+    ):
+        print(fill(line, width=LINE_WIDTH, subsequent_indent="   "))
+    rate_line = format_rates(result.offers)
+    if rate_line:
+        print(
+            fill(
+                f"   Rates: {rate_line}",
+                width=LINE_WIDTH,
+                subsequent_indent="          ",
+            )
+        )
+    print("=" * LINE_WIDTH)
+
+    if eligible:
+        _print_eligibility_table(eligible)
+    if excluded:
+        print(f"\n🚫 Excluded ({len(excluded)})")
+        _print_eligibility_table(excluded)
+
+    print("-" * LINE_WIDTH)
+    if not eligible:
+        print("⚠️ No eligible offers. No recommendation.")
+    elif len(eligible) == 1:
+        offer = eligible[0]
+        print(
+            fill(
+                f"ℹ️ One eligible offer: {_offer_label(offer)} ({offer['total_cost']:.3f} KWD).",
+                width=LINE_WIDTH,
+                subsequent_indent="   ",
+            )
+        )
+        print("   Score and savings need at least two eligible offers.")
+    else:
+        summary = dict(result.summary)
+        highest_cost = max(offer["total_cost"] for offer in eligible)
+        highest_names = _names(
+            [
+                _offer_label(offer)
+                for offer in eligible
+                if math.isclose(offer["total_cost"], highest_cost, abs_tol=1e-6)
+            ]
+        )
+        for line in (
+            (
+                f"🏆 Best Overall : {summary['Best Overall']} "
+                f"(score {summary['Best Score']:.1f}, {result.priority} {result.price_weight}/{lead_weight})"
+            ),
+            f"💰 Best Price   : {summary['Cheapest']} ({summary['Lowest Total Cost (KWD)']:.3f} KWD)",
+            f"⚡ Fastest Lead : {summary['Fastest']} ({summary['Shortest Lead Time (Days)']} day(s))",
+            f"📉 Max Savings  : {summary['Max Savings vs. Highest (KWD)']:.3f} KWD (vs. {highest_names})",
+        ):
+            print(fill(line, width=LINE_WIDTH, subsequent_indent="   "))
+        if eligible[0]["score"] == eligible[1]["score"]:
+            print("   Equal scores are ranked by lower total cost, then fewer days.")
+    print("=" * LINE_WIDTH + "\n")
 
 
 def _save_workbook(workbook, filename):
@@ -603,11 +726,14 @@ def export_eligibility_to_excel(result):
     summary.title = "Eligibility"
     summary.append(["Quote Eligibility", "Fixed evaluation"])
     summary.append(["Created At (Local Time)", created_at])
+    left = Alignment(horizontal="left")
+    summary["B1"].alignment = left
+    summary["B2"].alignment = left
     summary["B2"].number_format = "yyyy-mm-dd hh:mm:ss"
     for label, value in eligibility_conditions(result) + result.summary:
         summary.append([label, value])
         cell = summary.cell(row=summary.max_row, column=2)
-        cell.alignment = Alignment(wrap_text=True)
+        cell.alignment = Alignment(horizontal="left", wrap_text=True)
         if label.endswith("(KWD)"):
             cell.number_format = "0.000"
         elif label == "Best Score":
@@ -658,6 +784,7 @@ def export_eligibility_to_excel(result):
         offers[f"D{row}"].alignment = Alignment(wrap_text=True)
         for column in ("H", "I", "K"):
             offers[f"{column}{row}"].number_format = "0.000"
+        offers[f"J{row}"].number_format = "0." + "0" * RATE_DECIMALS
         offers[f"M{row}"].number_format = "0.0"
     offers.freeze_panes = "A2"
     offers.auto_filter.ref = offers.dimensions
@@ -669,7 +796,11 @@ def export_eligibility_to_excel(result):
     rates = wb.create_sheet(RATES_SHEET)
     rates.append(["Currency", "KWD per 1 unit"])
     for currency, rate in sorted(result.rates.items()):
-        rates.append([currency, rate])
+        if currency != BASE_CURRENCY:
+            rates.append([currency, rate])
+            rates.cell(row=rates.max_row, column=2).number_format = (
+                "0." + "0" * RATE_DECIMALS
+            )
     rates.column_dimensions["B"].width = 20
 
     for sheet in (summary, offers, rates):
@@ -1082,22 +1213,21 @@ def get_eligibility_conditions():
         print("Enter a whole number of days (1 or more).")
 
 
-def get_rates(quotes, known=None):
-    """Ask for the KWD rate of each foreign currency in the quotes.
-
-    known holds rates from earlier in the session; Enter keeps them.
-    Returns the updated rates dict and sets each quote's rate.
-    """
+def get_rates(quotes, known=None, *, defaults=None):
+    """Apply rates to quotes and return only rates entered during the session."""
     rates = dict(known or {})
+    defaults = defaults or {}
+    applied_rates = {}
     foreign = [c for c in currencies_in(quotes) if c != BASE_CURRENCY]
     if foreign:
         print(f"\n💱 Exchange rates to {BASE_CURRENCY}")
     for code in foreign:
-        previous = rates.get(code)
+        previous = rates.get(code, defaults.get(code))
         hint = f" [Enter = {previous:.{RATE_DECIMALS}f}]" if previous else ""
         while True:
             answer = input(f"1 {code} = ? {BASE_CURRENCY}{hint}: ").strip()
             if not answer and previous:
+                rate = previous
                 break
             rate = _to_number(answer)
             if rate is None or rate <= 0:
@@ -1105,7 +1235,8 @@ def get_rates(quotes, known=None):
                 continue
             rates[code] = rate
             break
-    apply_rates(quotes, rates)
+        applied_rates[code] = rate
+    apply_rates(quotes, applied_rates)
     return rates
 
 
@@ -1277,7 +1408,7 @@ def _run_cli():
                 "(3) Import from Excel: "
             ).strip()
             if mode == "1":
-                quotes = [q.copy() for q in sample_quotes]
+                quotes = load_sample_quotes(date.today())
                 print("\n✅ Loaded sample supplier quotes.")
                 break
             elif mode == "2":
@@ -1291,7 +1422,7 @@ def _run_cli():
             else:
                 print("Please enter 1, 2 or 3!")
 
-        rates = get_rates(quotes, rates)
+        rates = get_rates(quotes, rates, defaults=SAMPLE_RATES if mode == "1" else None)
 
         while True:
             try:

@@ -62,6 +62,16 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ---
 
+## Updated Sample and Eligibility View (v1.7.1)
+
+**Sample Quotes** now has six suppliers across KWD, USD, EUR, and SAR. Validity dates are calculated from the day you run the sample, so it always includes a mix of current, unknown, and expired offers.
+
+Press Enter to accept a suggested sample exchange rate for this run. The tool only remembers rates you type yourself for later comparisons in the same session.
+
+When either eligibility check is on, the terminal shows ranked eligible offers in a table and lists excluded offers with a separate line for each reason.
+
+---
+
 ## Quote Eligibility (v1.7.0)
 
 Check whether an offer is still valid and can arrive within your lead-time limit before it affects the ranking.
@@ -75,11 +85,19 @@ Only eligible offers affect the score, cheapest and fastest results, and savings
 
 Press **x** to save the displayed evaluation as a fixed-value **quote_eligibility_YYYYMMDD_HHMMSS.xlsx** report. It includes the creation time, conditions, quantity, weights, exchange rates, and all offer outcomes. Exports in the same second get a numeric suffix. To change the conditions, run a new evaluation and export again. With both checks off, **x** still exports the interactive comparison workbook.
 
+### Terminal eligibility results
+
+![Terminal table of eligible and excluded offers](screenshots/eligibility_output.png)
+
+### Excel eligibility report
+
+![Excel eligibility report showing each offer's status and reasons](screenshots/eligibility_excel_report.png)
+
 ---
 
 ## Screenshot
 
-### Sample Comparison Output (Urgent Priority)
+### Sample Comparison Output (Urgent Priority, No Conditions)
 
 ![Supplier Quote Comparison](screenshots/comparison_output.png)
 
@@ -232,41 +250,58 @@ quote_comparison_20261128_102455.xlsx
 
 ## Example
 
-The built-in sample (mode 1) has five suppliers, each with a different trade-off:
+Choose **(1) Sample Quotes**, accept the suggested exchange rates, and enter a quantity of 500. Unit prices and delivery fees are in the listed currencies. The converted totals use USD 0.3070, EUR 0.3330, and SAR 0.0818 KWD per unit.
 
-| Supplier | Unit Price | Delivery | Lead Time | Total Cost (Qty 500) |
-| --- | --- | --- | --- | --- |
-| Supplier A | 2.500 | 5.000 | 3 days | 1255.000 KWD |
-| Supplier B | 2.400 | 10.000 | 6 days | 1210.000 KWD |
-| Supplier C | 2.600 | 0.000 | 2 days | 1300.000 KWD |
-| Supplier D | 2.450 | 15.000 | 4 days | 1240.000 KWD |
-| Supplier E | 2.700 | 0.000 | 1 day | 1350.000 KWD |
+| Supplier | Currency | Unit Price | Delivery | Lead Time | Valid Until (Days From Today) | Total Cost (KWD) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Supplier A | KWD | 2.500 | 5.000 | 3 days | +30 | 1255.000 |
+| Supplier B | USD | 7.800 | 30.000 | 6 days | +21 | 1206.510 |
+| Supplier C | EUR | 7.800 | 0.000 | 2 days | Unknown | 1298.700 |
+| Supplier D | SAR | 30.000 | 180.000 | 4 days | +14 | 1241.724 |
+| Supplier E | KWD | 2.700 | 0.000 | 1 day | +10 | 1350.000 |
+| Supplier F | USD | 7.000 | 0.000 | 5 days | -5 (expired) | 1074.500 |
 
-Normal priority (70/30), the cheapest supplier wins:
+Use today's date as the decision date when checking validity.
 
-```text
-#1    Supplier B     KWD  2.400       10.000     6     70.0   1210.000 KWD
-#2    Supplier D     KWD  2.450       15.000     4     67.0   1240.000 KWD
-#3    Supplier A     KWD  2.500       5.000      3     65.5   1255.000 KWD
-#4    Supplier C     KWD  2.600       0.000      2     49.0   1300.000 KWD
-#5    Supplier E     KWD  2.700       0.000      1     30.0   1350.000 KWD
+| Priority | Conditions | Best Overall | Score |
+| --- | --- | --- | --- |
+| Normal | No conditions | Supplier F | 76.0 |
+| Normal | Validity check | Supplier B | 70.0 |
+| Normal | Validity check and a 5-day lead-time limit | Supplier A | 71.4 |
+| Urgent | Validity check and a 5-day lead-time limit | Supplier E | 60.0 |
 
-🏆 Best Overall : Supplier B (score 70.0, Normal 70/30)
-💰 Best Price   : Supplier B (1210.000 KWD)
-⚡ Fastest Lead : Supplier E (1 day(s))
-📉 Max Savings  : 140.000 KWD (vs. Supplier E)
-```
+With no conditions, Supplier F ranks first because nothing checks that its quote has already expired. Turning on the validity check removes it from the ranking.
 
-Urgent priority (40/60), Supplier A wins. Supplier E is the fastest, but it costs too much to come out on top:
+In the Normal run below, Supplier B exceeds the 5-day limit, Supplier C has no validity date, and Supplier F has expired. The dates are from a run on 2026-12-12.
 
 ```text
-#1    Supplier A     KWD  2.500       5.000      3     63.1   1255.000 KWD
-#2    Supplier C     KWD  2.600       0.000      2     62.3   1300.000 KWD
-#3    Supplier E     KWD  2.700       0.000      1     60.0   1350.000 KWD
-#4    Supplier D     KWD  2.450       15.000     4     55.4   1240.000 KWD
-#5    Supplier B     KWD  2.400       10.000     6     40.0   1210.000 KWD
+============================================================================
+✅ QUOTE ELIGIBILITY (Requested Qty: 500)
+   Priority: Normal (Price 70% / Lead Time 30%)
+   Decision Date: 2026-12-12  |  Max Lead Time: 5 day(s)
+   Rates: 1 EUR = 0.3330 KWD | 1 SAR = 0.0818 KWD | 1 USD = 0.3070 KWD
+============================================================================
+Rank Row  Supplier       Cur  Valid Until Days  Score  Total Cost
+----------------------------------------------------------------------------
+#1   1    Supplier A     KWD  2027-01-11  3     71.4   1255.000 KWD
+#2   4    Supplier D     SAR  2026-12-26  4     70.0   1241.724 KWD
+#3   5    Supplier E     KWD  2026-12-22  1     30.0   1350.000 KWD
 
-🏆 Best Overall : Supplier A (score 63.1, Urgent 40/60)
+🚫 Excluded (3)
+Rank Row  Supplier       Cur  Valid Until Days  Score  Total Cost
+----------------------------------------------------------------------------
+-    2    Supplier B     USD  2027-01-02  6     -      1206.510 KWD
+   ↳ Late: Lead time of 6 days exceeds the 5-day limit
+-    3    Supplier C     EUR  Unknown     2     -      1298.700 KWD
+   ↳ Unconfirmed: Valid Until is missing
+-    6    Supplier F     USD  2026-12-07  5     -      1074.500 KWD
+   ↳ Expired: Valid Until 2026-12-07 is before the decision date
+----------------------------------------------------------------------------
+🏆 Best Overall : Row 1: Supplier A (score 71.4, Normal 70/30)
+💰 Best Price   : Row 4: Supplier D (1241.724 KWD)
+⚡ Fastest Lead : Row 5: Supplier E (1 day(s))
+📉 Max Savings  : 108.276 KWD (vs. Row 5: Supplier E)
+============================================================================
 ```
 
 ---
@@ -312,6 +347,13 @@ python -m pytest
 ---
 
 ## Version History
+
+### v1.7.1
+
+- Refreshed Sample Quotes with six suppliers, four currencies, and validity dates relative to the run date.
+- Added sample exchange-rate suggestions for the current run. Rates entered by the user can be reused during the session.
+- Updated the eligibility tables in the terminal and standardized how exchange rates are displayed.
+- Left-aligned the values in the Excel report's Eligibility sheet.
 
 ### v1.7.0
 
