@@ -10,6 +10,9 @@ __pycache__/
 quote_comparison_*.xlsx
 quote_eligibility_*.xlsx
 quote_template_*.xlsx
+# Default names used by the desktop app
+quote-comparison*.xlsx
+supplier-quotes-template*.xlsx
 # Excel lock files while a report is open
 ~$*.xlsx
 

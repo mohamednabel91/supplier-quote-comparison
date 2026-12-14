@@ -1,0 +1,112 @@
+"""About window: what the tool does, its version and links to the author."""
+
+from PySide6.QtCore import QSize, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtWidgets import (
+    QDialog,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from quote_comparison import __version__
+from quote_comparison.desktop_art import about_link_icon, logo_pixmap
+from quote_comparison.desktop_results import label, panel
+from quote_comparison.desktop_theme import GAP, GAP_SMALL
+
+TITLE = "Supplier Quote Comparison"
+AUTHOR = "Mohamed Nabel"
+ROLE = "Procurement & Operations Professional | Python Automation"
+COPYRIGHT = f"© 2026 {AUTHOR}"
+WHATS_NEW = "New in 1.8.0: desktop app with Light and Dark themes."
+LINKS = (
+    ("GitHub", "github", "https://github.com/mohamednabel91"),
+    (
+        "LinkedIn",
+        "linkedin",
+        "https://www.linkedin.com/in/mohamed-abdeldayem-b80174a5/",
+    ),
+    ("Website", "web", "https://mohamed-nabel.pages.dev/"),
+)
+
+
+class AboutDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("about")
+        self.setWindowTitle(f"About {TITLE}")
+        self.setMinimumWidth(455)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(GAP + 4, GAP + 4, GAP + 4, GAP)
+        layout.setSpacing(GAP_SMALL + 4)
+
+        head = QHBoxLayout()
+        head.setSpacing(14)
+        logo = QLabel()
+        logo.setPixmap(logo_pixmap(52))
+        logo.setFixedSize(52, 52)
+        head.addWidget(logo)
+        titles = QVBoxLayout()
+        titles.setSpacing(4)
+        titles.addWidget(label(TITLE, "aboutTitle"))
+        chips = QHBoxLayout()
+        chips.addWidget(label(f"Version {__version__}", "versionChip"))
+        chips.addStretch()
+        titles.addLayout(chips)
+        head.addLayout(titles, 1)
+        layout.addLayout(head)
+        layout.addWidget(label(WHATS_NEW, "muted"))
+        developer = QVBoxLayout()
+        developer.setSpacing(2)
+        developer.addWidget(label(f"Developed by {AUTHOR}", "heading"))
+        developer.addWidget(label(ROLE, "muted"))
+        layout.addLayout(developer)
+        features, contents = panel()
+        contents.addWidget(label("What you can do", "heading"))
+        for feature in (
+            "Enter supplier quotes manually or import an Excel template.",
+            "Compare total costs in KWD using the exchange rates you enter.",
+            "Rank offers by price and delivery, and check quote validity and lead time.",
+            "See why quotes were excluded and export the comparison to Excel.",
+        ):
+            row = QHBoxLayout()
+            row.setSpacing(GAP_SMALL)
+            row.addWidget(label("•", "accent"), 0, Qt.AlignmentFlag.AlignTop)
+            row.addWidget(label(feature, wrap=True), 1)
+            contents.addLayout(row)
+        layout.addWidget(features)
+
+        links = QHBoxLayout()
+        links.setSpacing(GAP_SMALL)
+        links.addStretch()
+        self.link_buttons = {}
+        for text, brand, url in LINKS:
+            control = QPushButton(QIcon(about_link_icon(brand)), text)
+            control.setProperty("role", "aboutLink")
+            control.setIconSize(QSize(17, 17))
+            control.setAccessibleName(f"Open {text}")
+            control.setToolTip(url)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.clicked.connect(
+                lambda _=False, target=url: QDesktopServices.openUrl(QUrl(target))
+            )
+            links.addWidget(control)
+            self.link_buttons[brand] = control
+        links.addStretch()
+        layout.addLayout(links)
+
+        foot = QGridLayout()
+        copyright_text = label(COPYRIGHT, "copyright")
+        close = QPushButton("Close")
+        close.setProperty("role", "primary")
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        side_width = close.sizeHint().width()
+        for column in (0, 2):
+            foot.setColumnMinimumWidth(column, side_width)
+            foot.setColumnStretch(column, 1)
+        foot.addWidget(copyright_text, 0, 0, 1, 3, Qt.AlignmentFlag.AlignCenter)
+        foot.addWidget(close, 0, 2, Qt.AlignmentFlag.AlignRight)
+        layout.addLayout(foot)
