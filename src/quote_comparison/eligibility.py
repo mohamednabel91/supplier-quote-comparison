@@ -29,6 +29,26 @@ class EligibilityResult:
     summary: list[tuple[str, str | int | float]]
 
 
+def check_offer(quote, decision_date, max_lead_days):
+    """Return every failing status and reason, without pricing the offer."""
+    states, reasons = [], []
+    expiry = quote.get("valid_until")
+    if decision_date is not None:
+        if expiry is None:
+            states.append("Unconfirmed")
+            reasons.append("Valid Until is missing")
+        elif expiry < decision_date:
+            states.append("Expired")
+            reasons.append(f"Valid Until {expiry} is before the decision date")
+    days = quote["lead_time_days"]
+    if max_lead_days is not None and days > max_lead_days:
+        states.append("Late")
+        reasons.append(
+            f"Lead time of {days} days exceeds the {max_lead_days}-day limit"
+        )
+    return states, reasons
+
+
 def evaluate_eligibility(
     quotes, qty, priority, price_weight, decision_date, max_lead_days
 ):
@@ -43,22 +63,7 @@ def evaluate_eligibility(
         offer["rank"] = None
         rates[quote.get("currency", BASE_CURRENCY)] = quote.get("rate", 1.0)
 
-        states, reasons = [], []
-        expiry = quote.get("valid_until")
-        if decision_date is not None:
-            if expiry is None:
-                states.append("Unconfirmed")
-                reasons.append("Valid Until is missing")
-            elif expiry < decision_date:
-                states.append("Expired")
-                reasons.append(f"Valid Until {expiry} is before the decision date")
-        days = quote["lead_time_days"]
-        if max_lead_days is not None and days > max_lead_days:
-            states.append("Late")
-            reasons.append(
-                f"Lead time of {days} days exceeds the {max_lead_days}-day limit"
-            )
-
+        states, reasons = check_offer(offer, decision_date, max_lead_days)
         offer["status"] = " / ".join(states) if states else "Eligible"
         offer["reasons"] = "; ".join(reasons)
         (excluded if states else eligible).append(offer)

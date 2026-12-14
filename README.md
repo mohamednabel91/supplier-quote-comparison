@@ -13,6 +13,8 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
+**Version 1.8.0** adds a desktop app. The terminal tool works as before.
+
 ---
 
 ## Business Problem
@@ -31,6 +33,8 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ---
 
 ## Features
+
+✅ Desktop App with Light and Dark Themes
 
 ✅ Dynamic Supplier Entry
 
@@ -59,6 +63,41 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Desktop App (v1.8.0)
+
+The comparison now has a desktop window. It uses the same engine as the terminal tool, so the scores, eligibility checks and Excel reports are the same.
+
+The window walks through three steps:
+
+1. **Quotes**: load the sample, type quotes into the table, or download the Excel template, fill in one quote per row and import it. Rows with problems are listed by row number, so you can fix the file and import it again.
+2. **Rates and Conditions**: set the quantity, pick Normal, Urgent or Custom priority, switch the validity and lead-time checks on or off, and enter the KWD rate for each foreign currency. A live count shows how many offers pass the checks before you compare.
+3. **Results**: best overall, cheapest, fastest and maximum savings at the top, the ranked eligible offers, and the excluded offers with every reason. Export the result to the same Excel reports as the terminal.
+
+Switch between Light and Dark from the sidebar; the app remembers your choice. **About** shows the version, what's new, what the app does, and links.
+
+### Start page
+
+![Desktop start page with Excel template download and import](screenshots/desktop_start.png)
+
+### Rates and conditions (Dark)
+
+![Desktop conditions step in Dark appearance](screenshots/desktop_conditions.png)
+
+### Results
+
+![Desktop results with ranked and excluded offers](screenshots/desktop_results.png)
+
+Run it on Windows from the project folder:
+
+```powershell
+python -m pip install -r requirements-gui.txt
+python run_desktop.py
+```
+
+PySide6 is only needed for the desktop app. The terminal tool still runs with `requirements.txt` alone.
 
 ---
 
@@ -328,6 +367,13 @@ Run the application:
 python supplier_quote_comparison.py
 ```
 
+Run the desktop app (optional):
+
+```bash
+pip install -r requirements-gui.txt
+python run_desktop.py
+```
+
 Run the tests:
 
 ```bash
@@ -335,20 +381,30 @@ pip install -r requirements-dev.txt
 python -m pytest
 ```
 
+The desktop window tests run only when PySide6 is installed; otherwise pytest skips them.
+
 ---
 
-## Project Structure (v1.7.2)
+## Project Structure (v1.8.0)
 
-The root script starts the command-line tool. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
+`supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
 ```text
 supplier-quote-comparison/
 |-- supplier_quote_comparison.py
+|-- run_desktop.py
 |-- src/
 |   `-- quote_comparison/
 |       |-- __init__.py
 |       |-- cli.py
 |       |-- config.py
+|       |-- desktop.py
+|       |-- desktop_about.py
+|       |-- desktop_art.py
+|       |-- desktop_fields.py
+|       |-- desktop_results.py
+|       |-- desktop_theme.py
+|       |-- desktop_ui.py
 |       |-- eligibility.py
 |       |-- excel_report.py
 |       |-- excel_template.py
@@ -360,6 +416,10 @@ supplier-quote-comparison/
 - `__init__.py` holds the package description and version.
 - `cli.py` handles prompts and terminal output.
 - `config.py` defines settings, template columns, and sample quotes.
+- `desktop.py` connects the desktop app to the engine without any Qt code.
+- `desktop_ui.py` builds the main window and its three steps.
+- `desktop_results.py` shows the results cards and tables.
+- `desktop_about.py`, `desktop_art.py`, `desktop_fields.py`, and `desktop_theme.py` hold the About window, drawn icons, input fields, and Light/Dark styles.
 - `eligibility.py` checks quote validity and lead time.
 - `excel_report.py` exports comparison and eligibility reports.
 - `excel_template.py` creates and reads quote templates.
@@ -372,12 +432,23 @@ supplier-quote-comparison/
 
 - Python
 - OpenPyXL
+- PySide6 (desktop app)
 - CLI Interface
 - Procurement Cost Analysis
 
 ---
 
 ## Version History
+
+### v1.8.0
+
+- Added a PySide6 desktop app with three steps (Quotes, Rates and Conditions, Results) and Light and Dark themes.
+- Quotes can be typed into a table, loaded from the sample, or imported from the Excel template, which can be downloaded from the start page.
+- The conditions step shows a live count of eligible and excluded offers before comparing.
+- Results show best overall, cheapest, fastest and savings cards, ranked offers, and every reason an offer was excluded, with export to the existing Excel reports.
+- Added an About window with the version, what's new, the main features, and links.
+- The terminal and desktop app now share the eligibility check and the workbook builders. Terminal results are unchanged.
+- Added tests for the desktop workflow. Window tests are skipped when PySide6 is not installed.
 
 ### v1.7.2
 
@@ -476,7 +547,6 @@ supplier-quote-comparison/
 
 - Commercial Comparison Matrix
 - PDF Export
-- GUI Version (CustomTkinter)
 - Historical Comparison Archive
 
 If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and have suggestions for improvements, feel free to contribute.

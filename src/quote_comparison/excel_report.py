@@ -28,7 +28,8 @@ from quote_comparison.config import (
 )
 
 
-def export_to_excel(sorted_quotes, qty, price_weight=70):
+def build_comparison_workbook(sorted_quotes, qty, price_weight=70):
+    """Build an interactive comparison workbook."""
     wb = Workbook()
     ws = wb.active
     assert ws is not None
@@ -218,6 +219,11 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
         ws.column_dimensions[letter].width = width
     ws.freeze_panes = ws.cell(row=start_row, column=1)
 
+    return wb
+
+
+def export_to_excel(sorted_quotes, qty, price_weight=70):
+    wb = build_comparison_workbook(sorted_quotes, qty, price_weight)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = workbook_io._save_workbook(wb, f"quote_comparison_{timestamp}.xlsx")
     workbook_io.open_workbook(filename)
@@ -226,9 +232,9 @@ def export_to_excel(sorted_quotes, qty, price_weight=70):
     return filename
 
 
-def export_eligibility_to_excel(result):
-    """Save a fixed record of the same evaluation shown in the terminal."""
-    created_at = datetime.now().replace(microsecond=0)
+def build_eligibility_workbook(result, *, created_at=None):
+    """Build a fixed workbook from the evaluated offers."""
+    created_at = created_at or datetime.now().replace(microsecond=0)
     wb = Workbook()
     summary = wb.active
     assert summary is not None
@@ -317,6 +323,12 @@ def export_eligibility_to_excel(result):
             cell.font = Font(bold=True)
             cell.fill = PatternFill("solid", fgColor=HEADER_COLOR)
 
+    return wb
+
+
+def export_eligibility_to_excel(result):
+    created_at = datetime.now().replace(microsecond=0)
+    wb = build_eligibility_workbook(result, created_at=created_at)
     filename = workbook_io._save_workbook(
         wb, f"quote_eligibility_{created_at:%Y%m%d_%H%M%S}.xlsx"
     )

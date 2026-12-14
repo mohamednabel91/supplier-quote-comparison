@@ -14,16 +14,18 @@ from itertools import count
 from pathlib import Path
 
 
-def _save_workbook(workbook, filename):
-    """Save to a new file, reserving its name before writing any workbook data."""
+def _save_workbook(workbook, filename, *, unique=True):
+    """Reserve a new file, optionally trying a numbered name on collision."""
     base = Path(filename)
-    for suffix in count():
+    for suffix in count() if unique else (0,):
         path = base.with_stem(f"{base.stem}_{suffix}") if suffix else base
         try:
             try:
                 stream = path.open("xb")
             except FileExistsError:
-                continue
+                if unique:
+                    continue
+                raise
             try:
                 with stream:
                     workbook.save(stream)
@@ -33,6 +35,8 @@ def _save_workbook(workbook, filename):
                 except OSError as cleanup_error:
                     print(f"Could not remove incomplete file '{path}': {cleanup_error}")
                 raise
+        except FileExistsError:
+            raise
         except OSError as error:
             raise OSError(
                 f"Could not save '{path}': {error}. "
