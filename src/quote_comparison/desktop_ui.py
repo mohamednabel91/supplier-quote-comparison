@@ -280,7 +280,7 @@ class DesktopWindow(QMainWindow):
         return header
 
     def _show_about(self):
-        dialog = AboutDialog(self)
+        dialog = AboutDialog(self, self.theme)
         dialog.setStyleSheet(self.shell.styleSheet())
         dialog.exec()
 

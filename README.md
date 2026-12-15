@@ -13,7 +13,7 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
-**Version 1.8.0** adds a desktop app. The terminal tool works as before.
+**Version 1.8.1** adds the developer logo to the desktop app's About window. The terminal tool works as before.
 
 ---
 
@@ -63,6 +63,12 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Developer Logo in About (v1.8.1)
+
+The About window now shows the author's MN logo next to "Developed by Mohamed Nabel". It uses the light file in the Light theme and the dark file in the Dark theme. The app keeps its own icon, colours and window title.
 
 ---
 
@@ -385,7 +391,7 @@ The desktop window tests run only when PySide6 is installed; otherwise pytest sk
 
 ---
 
-## Project Structure (v1.8.0)
+## Project Structure (v1.8.1)
 
 `supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
@@ -396,6 +402,9 @@ supplier-quote-comparison/
 |-- src/
 |   `-- quote_comparison/
 |       |-- __init__.py
+|       |-- assets/
+|       |   |-- mn-logo-dark.svg
+|       |   `-- mn-logo-light.svg
 |       |-- cli.py
 |       |-- config.py
 |       |-- desktop.py
@@ -414,6 +423,7 @@ supplier-quote-comparison/
 ```
 
 - `__init__.py` holds the package description and version.
+- `assets/` holds the author's logo files for the About window.
 - `cli.py` handles prompts and terminal output.
 - `config.py` defines settings, template columns, and sample quotes.
 - `desktop.py` connects the desktop app to the engine without any Qt code.
@@ -439,6 +449,11 @@ supplier-quote-comparison/
 ---
 
 ## Version History
+
+### v1.8.1
+
+- Added the developer logo to the About window, next to "Developed by Mohamed Nabel". It switches with the Light and Dark themes.
+- Added tests for the logo's size, theme switch, and file integrity.
 
 ### v1.8.0
 
@@ -557,6 +572,7 @@ If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and h
 
 This project is licensed under the [MIT License](LICENSE).
 Third-party dependencies retain their respective licenses.
+The MN logo is the author's personal mark and is not covered by the MIT licence.
 
 ---
 

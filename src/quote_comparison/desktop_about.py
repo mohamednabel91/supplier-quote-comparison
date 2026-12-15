@@ -1,7 +1,10 @@
 """About window: what the tool does, its version and links to the author."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import (
     QDialog,
     QGridLayout,
@@ -20,7 +23,10 @@ TITLE = "Supplier Quote Comparison"
 AUTHOR = "Mohamed Nabel"
 ROLE = "Procurement & Operations Professional | Python Automation"
 COPYRIGHT = f"© 2026 {AUTHOR}"
-WHATS_NEW = "New in 1.8.0: desktop app with Light and Dark themes."
+WHATS_NEW = (
+    "New in 1.8.1: Added the developer logo.",
+    "New in 1.8.0: desktop app with Light and Dark themes.",
+)
 LINKS = (
     ("GitHub", "github", "https://github.com/mohamednabel91"),
     (
@@ -31,9 +37,17 @@ LINKS = (
     ("Website", "web", "https://mohamed-nabel.pages.dev/"),
 )
 
+# The author's personal mark, copied unchanged from the brand kit.
+ASSETS = Path(__file__).resolve().parent / "assets"
+DEVELOPER_LOGOS = {
+    "light": ASSETS / "mn-logo-light.svg",
+    "dark": ASSETS / "mn-logo-dark.svg",
+}
+DEVELOPER_LOGO_SIZE = QSize(51, 28)
+
 
 class AboutDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, theme=None):
         super().__init__(parent)
         self.setObjectName("about")
         self.setWindowTitle(f"About {TITLE}")
@@ -57,12 +71,28 @@ class AboutDialog(QDialog):
         titles.addLayout(chips)
         head.addLayout(titles, 1)
         layout.addLayout(head)
-        layout.addWidget(label(WHATS_NEW, "muted"))
-        developer = QVBoxLayout()
-        developer.setSpacing(2)
-        developer.addWidget(label(f"Developed by {AUTHOR}", "heading"))
-        developer.addWidget(label(ROLE, "muted"))
+        updates = QVBoxLayout()
+        updates.setSpacing(2)
+        for line in WHATS_NEW:
+            updates.addWidget(label(line, "muted"))
+        layout.addLayout(updates)
+        developer = QHBoxLayout()
+        developer.setSpacing(GAP_SMALL + 4)
+        self.developer_logo = QSvgWidget()
+        self.developer_logo.setObjectName("aboutLogo")
+        self.developer_logo.setAccessibleName(f"{AUTHOR} logo")
+        self.developer_logo.setFixedSize(DEVELOPER_LOGO_SIZE)
+        self.developer_logo.renderer().setAspectRatioMode(
+            Qt.AspectRatioMode.KeepAspectRatio
+        )
+        developer.addWidget(self.developer_logo, 0, Qt.AlignmentFlag.AlignVCenter)
+        developer_text = QVBoxLayout()
+        developer_text.setSpacing(2)
+        developer_text.addWidget(label(f"Developed by {AUTHOR}", "heading"))
+        developer_text.addWidget(label(ROLE, "muted"))
+        developer.addLayout(developer_text, 1)
         layout.addLayout(developer)
+        self.set_theme(theme or getattr(parent, "theme", "light"))
         features, contents = panel()
         contents.addWidget(label("What you can do", "heading"))
         for feature in (
@@ -110,3 +140,8 @@ class AboutDialog(QDialog):
         foot.addWidget(copyright_text, 0, 0, 1, 3, Qt.AlignmentFlag.AlignCenter)
         foot.addWidget(close, 0, 2, Qt.AlignmentFlag.AlignRight)
         layout.addLayout(foot)
+
+    def set_theme(self, theme):
+        """Show the logo file that matches the Light or Dark theme."""
+        self.logo_theme = theme if theme in DEVELOPER_LOGOS else "light"
+        self.developer_logo.load(str(DEVELOPER_LOGOS[self.logo_theme]))
