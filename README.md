@@ -553,6 +553,13 @@ If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and h
 
 ---
 
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+Third-party dependencies retain their respective licenses.
+
+---
+
 ## 👨‍💻 Author
 
 **Mohamed Nabel**  
