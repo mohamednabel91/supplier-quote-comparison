@@ -272,3 +272,45 @@ def test_about_displays_version_and_opens_developer_links(window, monkeypatch):
         control.click()
         assert opened[-1] == target
     dialog.close()
+
+
+def test_about_shows_developer_logo_for_each_theme(window, app):
+    from PySide6.QtSvgWidgets import QSvgWidget
+
+    from quote_comparison import desktop_about
+
+    for theme in ("light", "dark"):
+        window._apply_theme(theme)
+        dialog = desktop_about.AboutDialog(window, window.theme)
+        dialog.show()
+        app.processEvents()
+        logo = dialog.findChild(QSvgWidget, "aboutLogo")
+        assert logo is not None and logo.isVisible()
+        assert logo.renderer().isValid()
+        assert logo.accessibleName() == "Mohamed Nabel logo"
+        assert logo.height() == 28
+        assert logo.width() >= 48
+        assert dialog.logo_theme == theme
+        text = next(
+            control
+            for control in dialog.findChildren(QLabel)
+            if control.text() == "Developed by Mohamed Nabel"
+        )
+        assert (
+            logo.mapTo(dialog, logo.rect().topLeft()).x()
+            < text.mapTo(dialog, text.rect().topLeft()).x()
+        )
+        dialog.close()
+
+
+def test_about_logo_follows_theme_change(app):
+    from quote_comparison import desktop_about
+
+    dialog = desktop_about.AboutDialog(theme="light")
+    assert dialog.logo_theme == "light"
+    dialog.set_theme("dark")
+    assert dialog.logo_theme == "dark"
+    assert dialog.developer_logo.renderer().isValid()
+    dialog.set_theme("unknown")
+    assert dialog.logo_theme == "light"
+    dialog.close()
