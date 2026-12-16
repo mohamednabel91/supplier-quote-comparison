@@ -1,6 +1,5 @@
 """Read-only presentation of a comparison snapshot."""
 
-import re
 from collections import defaultdict
 
 from PySide6.QtCore import QRectF, Qt, QVariantAnimation
@@ -25,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from quote_comparison.desktop_theme import GAP, GAP_SMALL
+from quote_comparison.eligibility import plain_name
 
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 DASH = "—"
@@ -104,14 +104,6 @@ def table_view(name):
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     return table
-
-
-def plain_name(name, offers):
-    """Drop the "Row N:" prefix unless two offers share the supplier name."""
-    match = re.fullmatch(r"Row \d+: (.+)", str(name))
-    if match and sum(o["supplier"] == match.group(1) for o in offers) == 1:
-        return match.group(1)
-    return str(name)
 
 
 def refresh_style(widget):

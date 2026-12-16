@@ -10,6 +10,7 @@
 """Evaluates quote validity and lead-time requirements."""
 
 import math
+import re
 from dataclasses import dataclass
 from datetime import date
 
@@ -88,6 +89,14 @@ def evaluate_eligibility(
 
 def _offer_label(offer):
     return f"Row {offer['source_row']}: {offer['supplier']}"
+
+
+def plain_name(name, offers):
+    """Drop the "Row N:" prefix unless two offers share the supplier name."""
+    match = re.fullmatch(r"Row \d+: (.+)", str(name))
+    if match and sum(o["supplier"] == match.group(1) for o in offers) == 1:
+        return match.group(1)
+    return str(name)
 
 
 def summarize_eligibility(eligible):

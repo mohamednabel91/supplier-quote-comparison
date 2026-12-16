@@ -181,6 +181,53 @@ def test_named_tie_and_exact_save_paths(window, tmp_path, monkeypatch):
     workbook.close()
 
 
+def test_pdf_button_follows_can_export_and_never_overwrites(
+    window, app, tmp_path, monkeypatch
+):
+    assert not window.export_pdf.isVisible()
+    window._load_sample()
+    window.action.click()
+    assert not window.export_pdf.isVisible()
+    window.action.click()
+    assert window.pages.currentIndex() == 2
+    assert window.export_pdf.isVisible()
+    assert window.session.can_export
+    assert window.export_pdf.isEnabled()
+
+    existing = tmp_path / "taken.pdf"
+    existing.write_bytes(b"keep")
+    chosen = tmp_path / "approval"
+    answers = iter((str(existing), str(chosen)))
+    asked = []
+
+    def save_dialog(_parent, caption, suggested, file_filter, **_kwargs):
+        asked.append((caption, suggested, file_filter))
+        return next(answers), ""
+
+    warnings = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
+    monkeypatch.setattr(
+        QMessageBox,
+        "warning",
+        lambda *args: warnings.append(args[2]) or QMessageBox.StandardButton.Ok,
+    )
+    window.export_pdf.click()
+    assert asked[0] == ("Export PDF", "quote-comparison.pdf", "PDF documents (*.pdf)")
+    assert asked[1][1] == str(existing)
+    assert "already exists" in warnings[0]
+    assert existing.read_bytes() == b"keep"
+    saved = tmp_path / "approval.pdf"
+    assert saved.read_bytes().startswith(b"%PDF")
+    assert f"Saved to {saved}" in window.footer_message.text()
+
+    window.back.click()
+    window.quantity.setValue(window.quantity.value() + 1)
+    assert not window.session.can_export
+    assert not window.export_pdf.isVisible()
+    window.action.click()
+    assert window.session.can_export and window.export_pdf.isEnabled()
+
+
 def test_narrow_layout_stacks_panels(window, app):
     window._load_sample()
     window.action.click()

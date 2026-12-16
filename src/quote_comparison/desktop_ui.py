@@ -81,7 +81,7 @@ STEPS = ("Quotes", "Rates and Conditions", "Results")
 STEP_HINTS = (
     "Step 1 of 3  ·  Add at least two quotes to compare.",
     "Step 2 of 3  ·  Set the quantity, what matters most, and which offers are acceptable.",
-    "Step 3 of 3  ·  Review the ranking, then export the Excel report.",
+    "Step 3 of 3  ·  Review the ranking, then export the Excel report or a PDF.",
 )
 PRIORITY_HINTS = {
     "Normal": "Balanced: price counts most, lead time still matters.",
@@ -295,12 +295,15 @@ class DesktopWindow(QMainWindow):
         layout.setContentsMargins(GAP, GAP_SMALL, GAP, GAP_SMALL)
         self.back = button("Back", self._back)
         self.action = button("Next", self._advance, primary=True)
+        self.export_pdf = button("Export PDF", self._export_pdf)
+        self.export_pdf.setAccessibleName("Export PDF report")
         self.footer_message = label(role="muted", wrap=True)
         self.footer_message.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
         layout.addWidget(self.back)
         layout.addWidget(self.footer_message, 1)
+        layout.addWidget(self.export_pdf)
         layout.addWidget(self.action)
         return footer
 
@@ -700,6 +703,8 @@ class DesktopWindow(QMainWindow):
             if index == 0
             else index == 1 or self.session.can_export
         )
+        self.export_pdf.setVisible(index == 2)
+        self.export_pdf.setEnabled(index == 2 and self.session.can_export)
         self.footer_message.setText(STEP_HINTS[index])
         if index == 0:
             self.quote_table.setFocus()
@@ -933,23 +938,34 @@ class DesktopWindow(QMainWindow):
     def _choose_template(self):
         self._save_selected(export=False)
 
-    def _save_selected(self, export):
-        caption = "Export Excel report" if export else "Save Excel template"
-        suggested = (
-            "quote-comparison.xlsx" if export else "supplier-quotes-template.xlsx"
-        )
+    def _export_pdf(self):
+        self._save_selected(export=True, pdf=True)
+
+    def _save_selected(self, export, pdf=False):
+        if pdf:
+            caption, suggested = "Export PDF", "quote-comparison.pdf"
+            file_filter, suffix = "PDF documents (*.pdf)", ".pdf"
+        else:
+            caption = "Export Excel report" if export else "Save Excel template"
+            suggested = (
+                "quote-comparison.xlsx" if export else "supplier-quotes-template.xlsx"
+            )
+            file_filter, suffix = "Excel workbooks (*.xlsx)", ".xlsx"
         options = QFileDialog.Option.DontConfirmOverwrite
         while True:
             filename, _ = QFileDialog.getSaveFileName(
-                self, caption, suggested, "Excel workbooks (*.xlsx)", options=options
+                self, caption, suggested, file_filter, options=options
             )
             if not filename:
                 return
             path = Path(filename)
             if not path.suffix:
-                path = path.with_suffix(".xlsx")
+                path = path.with_suffix(suffix)
             try:
-                saved = self.session.export(path) if export else save_template(path)
+                if pdf:
+                    saved = self.session.export_pdf(path)
+                else:
+                    saved = self.session.export(path) if export else save_template(path)
             except FileExistsError:
                 QMessageBox.warning(
                     self, caption, "That file already exists. Choose a different name."

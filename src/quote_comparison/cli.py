@@ -21,6 +21,7 @@ from quote_comparison import (
     config,
     excel_report,
     excel_template,
+    pdf_report,
     pricing,
     workbook_io,
 )
@@ -512,7 +513,7 @@ def _run_cli():
             while True:
                 decision_make = (
                     input(
-                        "Press (0) for new quantity/conditions | (m) to change suppliers | (e) to exit | (x) to export to Excel: "
+                        "Press (0) for new quantity/conditions | (m) to change suppliers | (e) to exit | (x) to export to Excel | (p) to export to PDF: "
                     )
                     .strip()
                     .lower()
@@ -529,10 +530,26 @@ def _run_cli():
                     except OSError as error:
                         print(f"\n{error}")
                     continue
+                elif decision_make == "p":
+                    try:
+                        pdf_report.export_to_pdf(
+                            pdf_report.from_sorted_quotes(
+                                sorted_quotes,
+                                qty,
+                                priority,
+                                price_weight,
+                                quotes=quotes,
+                            )
+                            if eligibility is None
+                            else eligibility
+                        )
+                    except OSError as error:
+                        print(f"\n{error}")
+                    continue
                 elif decision_make in ("0", "m", "e"):
                     break
                 else:
-                    print("Please press (0), (m), (e), or (x)!")
+                    print("Please press (0), (m), (e), (x), or (p)!")
 
             if decision_make == "e":
                 print("👋 Thanks for using my app! 🎉")
