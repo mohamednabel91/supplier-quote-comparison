@@ -13,8 +13,14 @@ quote_template_*.xlsx
 # Default names used by the desktop app
 quote-comparison*.xlsx
 supplier-quotes-template*.xlsx
+quote_comparison_*.pdf
+quote-comparison*.pdf
 # Excel lock files while a report is open
 ~$*.xlsx
+
+# Build output (sample reports and screenshots for review)
+build/
+dist/
 
 # Editor / OS
 .vscode/

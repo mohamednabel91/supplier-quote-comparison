@@ -24,6 +24,7 @@ AUTHOR = "Mohamed Nabel"
 ROLE = "Procurement & Operations Professional | Python Automation"
 COPYRIGHT = f"© 2026 {AUTHOR}"
 WHATS_NEW = (
+    "New in 1.9.0: Added PDF report export.",
     "New in 1.8.1: Added the developer logo.",
     "New in 1.8.0: desktop app with Light and Dark themes.",
 )
@@ -100,6 +101,7 @@ class AboutDialog(QDialog):
             "Compare total costs in KWD using the exchange rates you enter.",
             "Rank offers by price and delivery, and check quote validity and lead time.",
             "See why quotes were excluded and export the comparison to Excel.",
+            "Send a one-page PDF report of the result to a manager for approval.",
         ):
             row = QHBoxLayout()
             row.setSpacing(GAP_SMALL)

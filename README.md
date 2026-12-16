@@ -13,7 +13,7 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
-**Version 1.8.1** adds the developer logo to the desktop app's About window. The terminal tool works as before.
+**Version 1.9.0** adds a PDF report of the comparison, for sending to a manager for approval. Export it from the desktop app or the terminal. The Excel reports are unchanged.
 
 ---
 
@@ -60,9 +60,33 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Excel Report Export
 
+✅ PDF Report for Approval
+
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## PDF Report (v1.9.0)
+
+Managers who approve a purchase usually want one clean, read-only page, not a workbook with formulas. The PDF report shows the current comparison as values only:
+
+- The title, the date and time it was created, and the app version
+- The conditions: quantity, priority with its price and lead-time weights, and the decision date and maximum lead time when those checks are on
+- The same four results as the desktop app: best overall, cheapest, fastest and maximum savings
+- The eligible offers by rank, with the same numbers and rounding as the Excel report. The rank 1 row is highlighted, and the header row repeats when the table runs onto another page
+- The excluded offers with their total cost and every reason, when there are any
+- The exchange rates used, when any quote is not in KWD
+- Page numbers and the app version in the footer of every page
+
+The page is A4 landscape. Supplier names in Arabic are joined and written right to left.
+
+**Desktop app:** on the Results step, click **Export PDF** next to **Export Excel report**. Choose where to save it; the suggested name is `quote-comparison.pdf`. The app never replaces an existing file; it asks for another name instead.
+
+**Terminal:** after the results, press `p`. The report is saved as `quote_comparison_YYYYMMDD_HHMMSS.pdf` in the current folder and opens in your PDF viewer.
+
+![PDF report with conditions, summary, ranked offers and excluded offers](screenshots/pdf_report.png)
 
 ---
 
@@ -80,7 +104,7 @@ The window walks through three steps:
 
 1. **Quotes**: load the sample, type quotes into the table, or download the Excel template, fill in one quote per row and import it. Rows with problems are listed by row number, so you can fix the file and import it again.
 2. **Rates and Conditions**: set the quantity, pick Normal, Urgent or Custom priority, switch the validity and lead-time checks on or off, and enter the KWD rate for each foreign currency. A live count shows how many offers pass the checks before you compare.
-3. **Results**: best overall, cheapest, fastest and maximum savings at the top, the ranked eligible offers, and the excluded offers with every reason. Export the result to the same Excel reports as the terminal.
+3. **Results**: best overall, cheapest, fastest and maximum savings at the top, the ranked eligible offers, and the excluded offers with every reason. Export the result to the same Excel reports as the terminal, or to a PDF report.
 
 Switch between Light and Dark from the sidebar; the app remembers your choice. **About** shows the version, what's new, what the app does, and links.
 
@@ -391,7 +415,7 @@ The desktop window tests run only when PySide6 is installed; otherwise pytest sk
 
 ---
 
-## Project Structure (v1.8.1)
+## Project Structure (v1.9.0)
 
 `supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
@@ -403,6 +427,7 @@ supplier-quote-comparison/
 |   `-- quote_comparison/
 |       |-- __init__.py
 |       |-- assets/
+|       |   |-- fonts/
 |       |   |-- mn-logo-dark.svg
 |       |   `-- mn-logo-light.svg
 |       |-- cli.py
@@ -417,13 +442,15 @@ supplier-quote-comparison/
 |       |-- eligibility.py
 |       |-- excel_report.py
 |       |-- excel_template.py
+|       |-- palette.py
+|       |-- pdf_report.py
 |       |-- pricing.py
 |       `-- workbook_io.py
 `-- tests/
 ```
 
 - `__init__.py` holds the package description and version.
-- `assets/` holds the author's logo files for the About window.
+- `assets/` holds the author's logo files for the About window, and `assets/fonts/` the Noto Sans fonts for the PDF report.
 - `cli.py` handles prompts and terminal output.
 - `config.py` defines settings, template columns, and sample quotes.
 - `desktop.py` connects the desktop app to the engine without any Qt code.
@@ -433,6 +460,8 @@ supplier-quote-comparison/
 - `eligibility.py` checks quote validity and lead time.
 - `excel_report.py` exports comparison and eligibility reports.
 - `excel_template.py` creates and reads quote templates.
+- `palette.py` holds the Light and Dark colours, shared by the desktop app and the PDF report.
+- `pdf_report.py` builds the PDF report. It does not use Qt, so the terminal can use it too.
 - `pricing.py` calculates costs, converts currencies, and ranks offers.
 - `workbook_io.py` saves and opens workbooks.
 
@@ -442,6 +471,7 @@ supplier-quote-comparison/
 
 - Python
 - OpenPyXL
+- fpdf2 with uharfbuzz (PDF report)
 - PySide6 (desktop app)
 - CLI Interface
 - Procurement Cost Analysis
@@ -449,6 +479,15 @@ supplier-quote-comparison/
 ---
 
 ## Version History
+
+### v1.9.0
+
+- Added a PDF report of the current comparison: conditions, the four summary results, the ranked offers, excluded offers with reasons, and the exchange rates used.
+- Desktop app: new **Export PDF** button next to **Export Excel report** on the Results step.
+- Terminal: press `p` after the results to save a timestamped PDF.
+- Arabic supplier names are shaped and written right to left, using the bundled Noto Sans and Noto Sans Arabic fonts.
+- New dependencies: `fpdf2` and `uharfbuzz`. `pypdf` is used by the tests only.
+- Added tests that compare the PDF text with the Excel report for the same input.
 
 ### v1.8.1
 
@@ -561,7 +600,6 @@ supplier-quote-comparison/
 ## Future Improvements
 
 - Commercial Comparison Matrix
-- PDF Export
 - Historical Comparison Archive
 
 If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and have suggestions for improvements, feel free to contribute.
@@ -573,6 +611,7 @@ If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and h
 This project is licensed under the [MIT License](LICENSE).
 Third-party dependencies retain their respective licenses.
 The MN logo is the author's personal mark and is not covered by the MIT licence.
+The PDF report embeds Noto Sans and Noto Sans Arabic, licensed under the [SIL Open Font License 1.1](src/quote_comparison/assets/fonts/OFL.txt).
 
 ---
 

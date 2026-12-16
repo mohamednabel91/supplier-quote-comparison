@@ -25,6 +25,7 @@ from quote_comparison import (
     eligibility,
     excel_report,
     excel_template,
+    pdf_report,
     pricing,
     workbook_io,
 )
@@ -342,4 +343,15 @@ class ComparisonSession:
                 snapshot.offers, conditions.quantity, snapshot.price_weight
             )
         workbook_io._save_workbook(workbook, path, unique=False)
+        return path
+
+    def export_pdf(self, filename):
+        """Save the current result as a PDF where selected; never overwrite or open."""
+        snapshot = self._snapshot
+        if snapshot is None or self._stale:
+            raise StaleResultError("Compare again before exporting.")
+        path = Path(filename).absolute()
+        if path.suffix.lower() != ".pdf":
+            raise InputError("Choose a file name ending in .pdf.")
+        pdf_report.save_pdf(pdf_report.build_pdf_report(snapshot), path, unique=False)
         return path
