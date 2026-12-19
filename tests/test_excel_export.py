@@ -92,8 +92,17 @@ def test_rows_follow_score_order_with_live_formulas(tmp_path, monkeypatch):
     assert ws["A8"].value == "=RANK(K8,$K$8:$K$9,0)"
     assert ws["C8"].value == "KWD"
     assert ws["F8"].value == "=VLOOKUP(C8,'Exchange Rates'!$A$2:$B$2,2,FALSE)"
-    assert ws["H8"].value == "=((D8*$B$2)+E8)*F8"
+    assert ws["H8"].value == "=ROUND(((D8*$B$2)+E8)*F8,3)"
     assert ws["K8"].value == "=ROUND((I8*$B$4+J8*$B$5)/100,1)"
+
+
+def test_live_total_formulas_round_to_three_decimal_places(tmp_path, monkeypatch):
+    ws = export(
+        tmp_path, monkeypatch, [("A", 1.2345, 0, 3), ("B", 1.2346, 0, 3)], 1, 100
+    )
+
+    for row in (8, 9):
+        assert ws[f"H{row}"].value == f"=ROUND(((D{row}*$B$2)+E{row})*F{row},3)"
 
 
 def test_summary_rows(tmp_path, monkeypatch):

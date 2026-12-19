@@ -17,7 +17,7 @@ in any currency; totals are converted to KWD with rates the user enters.
 Runs in the terminal or as an optional PySide6 desktop app.
 
 Author: Mohamed Nabel
-Version: 1.9.0
+Version: 1.9.1
 """
 
-__version__ = "1.9.0"
+__version__ = "1.9.1"

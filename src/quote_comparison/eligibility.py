@@ -9,7 +9,6 @@
 
 """Evaluates quote validity and lead-time requirements."""
 
-import math
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -134,7 +133,7 @@ def summarize_eligibility(eligible):
                 [
                     _offer_label(offer)
                     for offer in eligible
-                    if math.isclose(offer["total_cost"], lowest_cost, abs_tol=1e-6)
+                    if offer["total_cost"] == lowest_cost
                 ]
             ),
         ),

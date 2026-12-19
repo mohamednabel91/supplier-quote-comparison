@@ -154,7 +154,7 @@ def build_comparison_workbook(sorted_quotes, qty, price_weight=70):
         ws.cell(row=row, column=5, value=quote["delivery_cost"])
         ws.cell(row=row, column=6, value=f"=VLOOKUP(C{row},{rates_range},2,FALSE)")
         ws.cell(row=row, column=7, value=quote["lead_time_days"])
-        ws.cell(row=row, column=8, value=f"=((D{row}*$B$2)+E{row})*F{row}")
+        ws.cell(row=row, column=8, value=f"=ROUND(((D{row}*$B$2)+E{row})*F{row},3)")
         # Same 0-100 scale as the terminal: best value gets 100, worst gets 0
         ws.cell(
             row=row,

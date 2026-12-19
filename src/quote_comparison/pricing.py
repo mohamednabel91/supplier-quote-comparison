@@ -11,15 +11,38 @@
 
 import math
 import re
+from decimal import ROUND_HALF_UP, Decimal, DecimalException, InvalidOperation
 
 from quote_comparison.config import BASE_CURRENCY, RATE_DECIMALS, SCORE_DECIMALS
 
+KWD_STEP = Decimal("0.001")
+
+
+def _money(value, name, positive=False):
+    """Return value as a finite Decimal of 0 or more (above 0 when positive)."""
+    try:
+        amount = Decimal(str(value))
+    except InvalidOperation:
+        raise ValueError(f"{name} must be a number, got {value!r}") from None
+    if not amount.is_finite() or amount < 0 or (positive and amount == 0):
+        limit = "above 0" if positive else "of 0 or more"
+        raise ValueError(f"{name} must be a finite number {limit}")
+    return amount
+
 
 def calculate_total(quote, qty):
-    """Total landed cost in KWD. Quotes without a rate are already in KWD."""
-    return ((quote["unit_price"] * qty) + quote["delivery_cost"]) * quote.get(
-        "rate", 1.0
-    )
+    """Total landed cost in KWD, rounded half-up to 3 decimals.
+
+    Quotes without a rate are already in KWD.
+    """
+    unit_price = _money(quote["unit_price"], "Unit price")
+    delivery = _money(quote["delivery_cost"], "Delivery cost")
+    rate = _money(quote.get("rate", 1), "Exchange rate", positive=True)
+    try:
+        total = (unit_price * Decimal(str(qty)) + delivery) * rate
+        return total.quantize(KWD_STEP, rounding=ROUND_HALF_UP)
+    except DecimalException:
+        raise OverflowError("Total exceeds the supported number range") from None
 
 
 def normalize_currency(value):
@@ -59,9 +82,9 @@ def format_rates(quotes):
 
 def _scale(value, best, worst):
     """Turn a value into 0-100, where the best value gets 100."""
-    if math.isclose(best, worst):
+    if best == worst:
         return 100.0  # everyone is equal on this point
-    return (worst - value) / (worst - best) * 100
+    return float((worst - value) / (worst - best) * 100)
 
 
 def score_quotes(quotes, price_weight):
@@ -95,6 +118,8 @@ def rank_by_score(quotes):
 
 def tied_with(quotes, key, value):
     """Return the suppliers whose quote[key] equals value."""
+    if key == "total_cost":
+        return [q["supplier"] for q in quotes if q[key] == value]
     return [q["supplier"] for q in quotes if math.isclose(q[key], value, abs_tol=1e-6)]
 
 

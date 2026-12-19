@@ -11,6 +11,7 @@
 
 from dataclasses import FrozenInstanceError, replace
 from datetime import date
+from decimal import Decimal
 
 import pytest
 from openpyxl import Workbook, load_workbook
@@ -68,9 +69,11 @@ def test_pdf_example_and_stale_protection(session, tmp_path):
         "Supplier D",
         "Supplier E",
     ]
-    assert [row["total_cost"] for row in result.offers[:3]] == pytest.approx(
-        [255, 260.124, 270]
-    )
+    assert [row["total_cost"] for row in result.offers[:3]] == [
+        Decimal("255.000"),
+        Decimal("260.124"),
+        Decimal("270.000"),
+    ]
     assert [row["score"] for row in result.offers[:3]] == [80.0, 46.1, 30.0]
     assert result.summary["Max Savings vs. Highest (KWD)"] == 15.0
     assert [row["status"] for row in result.offers[3:]] == [
