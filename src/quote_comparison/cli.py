@@ -430,7 +430,7 @@ def print_eligibility(result):
             [
                 eligibility_rules._offer_label(offer)
                 for offer in eligible
-                if math.isclose(offer["total_cost"], highest_cost, abs_tol=1e-6)
+                if offer["total_cost"] == highest_cost
             ]
         )
         for line in (

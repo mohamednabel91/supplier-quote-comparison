@@ -13,7 +13,7 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
-**Version 1.9.0** adds a PDF report of the comparison, for sending to a manager for approval. Export it from the desktop app or the terminal. The Excel reports are unchanged.
+**Version 1.9.1** makes every total exact to the fils. Two offers that differ by one fils are no longer treated as a tie, and the Excel report rounds its totals the same way as the app.
 
 ---
 
@@ -46,6 +46,8 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Total Landed Cost Calculation
 
+✅ Totals Exact to the Fils
+
 ✅ Optional Quote Validity and Lead-Time Checks
 
 ✅ Weighted Scoring (Normal / Urgent / Custom)
@@ -65,6 +67,21 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Exact Totals (v1.9.1)
+
+Totals used to be calculated with floating-point numbers, and close prices were compared with a small tolerance. On large orders that tolerance was wider than one fils, so two offers of 1,000,010.000 and 1,000,010.001 KWD were reported as a tie.
+
+Money is now calculated with exact decimals:
+
+- Every total is rounded once, half up, to three decimal places (the fils). Exchange rates keep their full precision until then.
+- The cheapest and most expensive offers are found by comparing those rounded totals exactly, so a one-fils difference is always visible.
+- Prices, delivery costs and exchange rates that are not finite, or below zero, are refused with a clear message. An exchange rate must also be above zero.
+- The Total Cost formulas in the Excel report use `ROUND(...,3)`, so the workbook still matches the app after you edit it.
+
+Scores are unchanged. In rare cases where two totals used to round to the same value, the ranking or the tie label can now differ, and the new result is the correct one.
 
 ---
 
@@ -415,7 +432,7 @@ The desktop window tests run only when PySide6 is installed; otherwise pytest sk
 
 ---
 
-## Project Structure (v1.9.0)
+## Project Structure (v1.9.1)
 
 `supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
@@ -479,6 +496,14 @@ supplier-quote-comparison/
 ---
 
 ## Version History
+
+### v1.9.1
+
+- Totals are calculated with exact decimals and rounded half up to three decimal places.
+- Offers one fils apart are no longer reported as a tie, as cheapest or as most expensive.
+- Invalid amounts are refused: not a number, infinite, below zero, or an exchange rate of zero.
+- The Excel report rounds its live Total Cost formulas to three decimal places.
+- Added regression tests for each of these cases.
 
 ### v1.9.0
 

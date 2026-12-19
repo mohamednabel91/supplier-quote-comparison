@@ -24,6 +24,7 @@ AUTHOR = "Mohamed Nabel"
 ROLE = "Procurement & Operations Professional | Python Automation"
 COPYRIGHT = f"© 2026 {AUTHOR}"
 WHATS_NEW = (
+    "New in 1.9.1: Totals are exact to the fils.",
     "New in 1.9.0: Added PDF report export.",
     "New in 1.8.1: Added the developer logo.",
     "New in 1.8.0: desktop app with Light and Dark themes.",

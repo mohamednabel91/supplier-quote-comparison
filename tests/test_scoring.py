@@ -11,6 +11,7 @@
 
 import re
 from datetime import date, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,83 @@ def scores(quotes):
 def test_total_cost():
     quote = {"unit_price": 2.4, "delivery_cost": 10}
     assert calculate_total(quote, 500) == pytest.approx(1210)
+
+
+def test_total_cost_uses_decimal():
+    total = calculate_total({"unit_price": 0.1, "delivery_cost": 0}, 3)
+
+    assert isinstance(total, Decimal)
+    assert total == Decimal("0.300")
+
+
+@pytest.mark.parametrize(
+    "price, rate, expected",
+    [
+        (5, 0.2469, "1.235"),
+        (100, 0.307056, "30.706"),
+    ],
+    ids=["half-up", "full-rate-precision"],
+)
+def test_total_cost_rounds_final_kwd_to_three_decimals(price, rate, expected):
+    quote = {"unit_price": price, "delivery_cost": 0, "rate": rate}
+
+    assert Decimal(str(calculate_total(quote, 1))) == Decimal(expected)
+
+
+@pytest.mark.parametrize("field", ["unit_price", "delivery_cost", "rate"])
+@pytest.mark.parametrize(
+    "invalid",
+    [float("nan"), float("inf"), float("-inf"), -0.001],
+    ids=["nan", "positive-infinity", "negative-infinity", "negative"],
+)
+def test_total_cost_rejects_invalid_money_inputs(field, invalid):
+    quote = {"unit_price": 10, "delivery_cost": 1, "rate": 1}
+    quote[field] = invalid
+
+    with pytest.raises(ValueError):
+        calculate_total(quote, 1)
+
+
+def test_total_cost_rejects_zero_exchange_rate():
+    with pytest.raises(ValueError):
+        calculate_total({"unit_price": 10, "delivery_cost": 1, "rate": 0}, 1)
+
+
+def test_total_cost_reports_overflow_in_the_calculation():
+    quote = {"unit_price": "1e999999", "delivery_cost": 0, "rate": 1}
+
+    with pytest.raises(OverflowError):
+        calculate_total(quote, 10)
+
+
+@pytest.fixture
+def one_fils_apart():
+    return make_quotes([("A", 1000010.000, 0, 1), ("B", 1000010.001, 0, 1)], 1)
+
+
+def test_one_fils_difference_is_not_cost_tie(one_fils_apart):
+    cheapest = min(quote["total_cost"] for quote in one_fils_apart)
+
+    assert tied_with(one_fils_apart, "total_cost", cheapest) == ["A"]
+
+
+def test_one_fils_difference_has_distinct_cost_scores_and_ranks(one_fils_apart):
+    result = eligibility.evaluate_eligibility(
+        one_fils_apart, 1, "Custom", 100, None, None
+    )
+
+    assert [
+        (offer["supplier"], offer["rank"], offer["cost_score"], offer["score"])
+        for offer in result.offers
+    ] == [("A", 1, 100.0, 100.0), ("B", 2, 0.0, 0.0)]
+
+
+def test_one_fils_difference_has_one_cheapest_supplier(one_fils_apart):
+    result = eligibility.evaluate_eligibility(
+        one_fils_apart, 1, "Custom", 100, None, None
+    )
+
+    assert dict(result.summary)["Cheapest"] == "Row 1: A"
 
 
 SAMPLE_DATE = date(2026, 12, 12)
