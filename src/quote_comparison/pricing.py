@@ -26,7 +26,7 @@ def _money(value, name, positive=False):
         raise ValueError(f"{name} must be a number, got {value!r}") from None
     if not amount.is_finite() or amount < 0 or (positive and amount == 0):
         limit = "above 0" if positive else "of 0 or more"
-        raise ValueError(f"{name} must be a finite number {limit}")
+        raise ValueError(f"{name} must be a finite number {limit}, got {value!r}")
     return amount
 
 
