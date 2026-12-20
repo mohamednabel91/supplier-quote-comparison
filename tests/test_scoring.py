@@ -52,6 +52,16 @@ def test_total_cost():
     assert calculate_total(quote, 500) == pytest.approx(1210)
 
 
+def test_total_cost_multiplies_unit_price_before_adding_delivery():
+    quote = {"unit_price": Decimal("2.345"), "delivery_cost": Decimal("1.250")}
+    assert calculate_total(quote, 4) == Decimal("10.630")
+
+
+def test_total_cost_with_zero_delivery_cost():
+    quote = {"unit_price": Decimal("2.345"), "delivery_cost": 0}
+    assert calculate_total(quote, 7) == Decimal("16.415")
+
+
 def test_total_cost_uses_decimal():
     total = calculate_total({"unit_price": 0.1, "delivery_cost": 0}, 3)
 
@@ -83,12 +93,12 @@ def test_total_cost_rejects_invalid_money_inputs(field, invalid):
     quote = {"unit_price": 10, "delivery_cost": 1, "rate": 1}
     quote[field] = invalid
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=re.escape(f"got {invalid!r}")):
         calculate_total(quote, 1)
 
 
 def test_total_cost_rejects_zero_exchange_rate():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="got 0$"):
         calculate_total({"unit_price": 10, "delivery_cost": 1, "rate": 0}, 1)
 
 
