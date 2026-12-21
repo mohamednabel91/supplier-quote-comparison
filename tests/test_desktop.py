@@ -228,3 +228,32 @@ def test_rejects_unusable_amounts_before_publishing_result():
     with pytest.raises(InputError, match="supported number range"):
         session.compare()
     assert not session.can_export
+
+
+def test_commercial_terms_are_per_quote_and_do_not_affect_comparison(tmp_path):
+    session = ComparisonSession()
+    quotes = (Quote("Synthetic A", 2, 0, 1), Quote("Synthetic A", 1, 0, 2))
+    session.set_quotes(quotes)
+    with pytest.raises(StaleResultError):
+        session.export_commercial_matrix(tmp_path / "matrix.xlsx")
+    before = session.compare()
+
+    session.set_quotes(
+        (
+            replace(quotes[0], quote_reference="A-01", payment_terms="30 days"),
+            replace(quotes[1], quote_reference="A-02", warranty="12 months"),
+        )
+    )
+    assert session.is_stale and not session.can_export
+    with pytest.raises(StaleResultError):
+        session.export_commercial_matrix(tmp_path / "matrix.xlsx")
+
+    after = session.compare()
+    assert after.summary == before.summary
+    assert [row["quote_reference"] for row in after.offers] == ["A-02", "A-01"]
+    assert after.offers[0]["warranty"] == "12 months"
+    assert after.offers[1]["payment_terms"] == "30 days"
+    assert all(row["quote_reference"] == "" for row in before.offers)
+    for original, updated in zip(before.offers, after.offers, strict=True):
+        for key in ("source_row", "total_cost", "rank", "score", "status"):
+            assert original[key] == updated[key]

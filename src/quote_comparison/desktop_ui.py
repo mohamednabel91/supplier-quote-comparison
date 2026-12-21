@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
+from openpyxl.utils.exceptions import IllegalCharacterError
 from PySide6.QtCore import (
     QDate,
     QEasingCurve,
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDateEdit,
+    QDialog,
     QFileDialog,
     QFrame,
     QGraphicsOpacityEffect,
@@ -56,6 +58,7 @@ from quote_comparison.desktop import (
 )
 from quote_comparison.desktop_about import AboutDialog
 from quote_comparison.desktop_art import empty_pixmap, logo_pixmap, sidebar_icon
+from quote_comparison.desktop_commercial import CommercialTermsDialog
 from quote_comparison.desktop_fields import CurrencyDelegate, numeric_input
 from quote_comparison.desktop_results import (
     ResultsView,
@@ -81,7 +84,7 @@ STEPS = ("Quotes", "Rates and Conditions", "Results")
 STEP_HINTS = (
     "Step 1 of 3  ·  Add at least two quotes to compare.",
     "Step 2 of 3  ·  Set the quantity, what matters most, and which offers are acceptable.",
-    "Step 3 of 3  ·  Review the ranking, then export the Excel report or a PDF.",
+    "Step 3 of 3  ·  Review the ranking and commercial matrix, then export.",
 )
 PRIORITY_HINTS = {
     "Normal": "Balanced: price counts most, lead time still matters.",
@@ -202,6 +205,8 @@ class DesktopWindow(QMainWindow):
         self.pages.addWidget(self._build_quotes())
         self.pages.addWidget(self._build_conditions())
         self.results = ResultsView()
+        self.export_matrix = self.results.commercial.export_button
+        self.export_matrix.clicked.connect(self._export_matrix)
         layout.addWidget(self.pages, 1)
         self.pages.addWidget(scroll(self.results))
         layout.addWidget(self._build_footer())
@@ -329,6 +334,11 @@ class DesktopWindow(QMainWindow):
         details.addWidget(self.quote_count)
         details.addWidget(self.quote_help)
         band_layout.addLayout(details, 1)
+        self.edit_terms = button("Commercial terms…", self._edit_terms)
+        self.edit_terms.setAccessibleName(
+            "Edit commercial terms for the selected quote"
+        )
+        band_layout.addWidget(self.edit_terms)
         tools.addWidget(band)
         toolbar = QHBoxLayout()
         toolbar.addWidget(button("Add quote", self._add_quote, primary=True))
@@ -364,6 +374,7 @@ class DesktopWindow(QMainWindow):
         self.quote_table.cellClicked.connect(self._open_currency_editor)
         self.quote_table.itemChanged.connect(self._quote_changed)
         self.quote_table.itemSelectionChanged.connect(self._update_remove)
+        self.quote_table.currentCellChanged.connect(self._update_remove)
         self.quote_stack = QStackedWidget()
         self.quote_stack.addWidget(self._build_empty_state())
         self.quote_stack.addWidget(self.quote_table)
@@ -705,6 +716,7 @@ class DesktopWindow(QMainWindow):
         )
         self.export_pdf.setVisible(index == 2)
         self.export_pdf.setEnabled(index == 2 and self.session.can_export)
+        self.export_matrix.setEnabled(index == 2 and self.session.can_export)
         self.footer_message.setText(STEP_HINTS[index])
         if index == 0:
             self.quote_table.setFocus()
@@ -819,7 +831,8 @@ class DesktopWindow(QMainWindow):
             else "No quotes yet"
         )
         self.quote_help.setText(
-            "Prices and shipping use the row currency. Dates use YYYY-MM-DD."
+            "Prices and shipping use the row currency. Dates use YYYY-MM-DD. "
+            "Select a row to edit its commercial terms."
             if count
             else "No quotes yet. Add a quote, load the sample, or import an Excel workbook."
         )
@@ -853,7 +866,25 @@ class DesktopWindow(QMainWindow):
         self._show_quote_message()
 
     def _update_remove(self):
-        self.remove_quote.setEnabled(bool(self.quote_table.selectedItems()))
+        selected = bool(self.quote_table.selectedItems())
+        self.remove_quote.setEnabled(selected)
+        row = self.quote_table.currentRow()
+        self.edit_terms.setEnabled(selected and 0 <= row < len(self.session.quotes))
+        if self.edit_terms.isEnabled():
+            self.edit_terms.setToolTip(
+                f"Edit optional commercial terms for quote {row + 1}"
+            )
+
+    def _edit_terms(self):
+        row = self.quote_table.currentRow()
+        records = list(self.session.quotes)
+        if not 0 <= row < len(records):
+            return
+        dialog = CommercialTermsDialog(records[row], row, self)
+        dialog.setStyleSheet(self.shell.styleSheet())
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            records[row] = replace(records[row], **dialog.values())
+            self.session.set_quotes(records)
 
     def _add_quote(self):
         row = len(self.session.quotes)
@@ -893,7 +924,10 @@ class DesktopWindow(QMainWindow):
         self._load_grid()
         self._show_quote_message()
         self.quote_count.setText(f"{len(self.session.quotes)} sample quotes loaded")
-        self.quote_help.setText("Sample exchange rates are available in the next step.")
+        self.quote_help.setText(
+            "Sample exchange rates are available in the next step. "
+            "Select a row to edit its commercial terms."
+        )
 
     def _choose_import(self):
         filename, _ = QFileDialog.getOpenFileName(
@@ -941,10 +975,23 @@ class DesktopWindow(QMainWindow):
     def _export_pdf(self):
         self._save_selected(export=True, pdf=True)
 
-    def _save_selected(self, export, pdf=False):
+    def _export_matrix(self):
+        try:
+            self._save_selected(export=True, matrix=True)
+        except IllegalCharacterError:
+            QMessageBox.warning(
+                self,
+                "Export Matrix",
+                "The matrix contains a character Excel cannot store. Review the quote text and commercial terms.",
+            )
+
+    def _save_selected(self, export, pdf=False, matrix=False):
         if pdf:
             caption, suggested = "Export PDF", "quote-comparison.pdf"
             file_filter, suffix = "PDF documents (*.pdf)", ".pdf"
+        elif matrix:
+            caption, suggested = "Export Matrix", "commercial-matrix.xlsx"
+            file_filter, suffix = "Excel workbooks (*.xlsx)", ".xlsx"
         else:
             caption = "Export Excel report" if export else "Save Excel template"
             suggested = (
@@ -964,6 +1011,8 @@ class DesktopWindow(QMainWindow):
             try:
                 if pdf:
                     saved = self.session.export_pdf(path)
+                elif matrix:
+                    saved = self.session.export_commercial_matrix(path)
                 else:
                     saved = self.session.export(path) if export else save_template(path)
             except FileExistsError:
