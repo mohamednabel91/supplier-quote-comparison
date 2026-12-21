@@ -142,6 +142,9 @@ class StepItem(QFrame):
         super().__init__()
         self.setProperty("role", "stepItem")
         self.setProperty("state", "todo")
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
         row = QHBoxLayout(self)
         row.setContentsMargins(10, 8, 10, 8)
         row.setSpacing(10)
@@ -156,6 +159,8 @@ class StepItem(QFrame):
         for widget in (self, self.badge, self.name):
             widget.setProperty("state", state)
             refresh_style(widget)
+        self.layout().invalidate()
+        self.updateGeometry()
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
             if state == "done"
@@ -242,9 +247,6 @@ class DesktopWindow(QMainWindow):
             indicator = StepItem()
             indicator.clicked.connect(lambda step=index: self._goto_step(step))
             self.step_labels.append(indicator)
-            indicator.setSizePolicy(
-                QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-            )
             self.step_layout.addWidget(indicator)
         self.sidebar_layout.addLayout(self.step_layout)
         self.summary_card = QFrame()

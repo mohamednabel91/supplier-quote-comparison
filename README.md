@@ -13,7 +13,7 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
-**Version 1.10.0** adds a commercial comparison matrix to the desktop app. Record payment terms, delivery terms, warranty and other details for each offer, review them alongside the ranking, and export them to a separate Excel workbook.
+**Version 1.10.1** improves the desktop sidebar and About window. Step names now wrap without clipping, and About shows the updated developer logo and commercial comparison feature.
 
 ---
 
@@ -69,6 +69,14 @@ This tool automates the quotation evaluation process and helps buyers identify:
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Sidebar and About (v1.10.1)
+
+- The sidebar step names adjust their height to fit the available width. Rates and Conditions stays readable when it wraps onto two lines.
+- The About window shows the updated square MN logo at 40 x 40 pixels in both Light and Dark themes.
+- The About feature list now includes recording commercial terms and exporting the comparison matrix.
 
 ---
 
@@ -451,7 +459,7 @@ The desktop window tests run only when PySide6 is installed; otherwise pytest sk
 
 ---
 
-## Project Structure (v1.10.0)
+## Project Structure (v1.10.1)
 
 `supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
@@ -519,6 +527,12 @@ supplier-quote-comparison/
 ---
 
 ## Version History
+
+### v1.10.1
+
+- Fixed clipped sidebar step names when they wrap onto more than one line.
+- Updated the developer logo in About and added the commercial comparison matrix to the feature list.
+- Preserved the original line endings of the SVG logo files and added regression tests for the sidebar layout.
 
 ### v1.10.0
 

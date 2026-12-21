@@ -24,6 +24,7 @@ AUTHOR = "Mohamed Nabel"
 ROLE = "Procurement & Operations Professional | Python Automation"
 COPYRIGHT = f"© 2026 {AUTHOR}"
 WHATS_NEW = (
+    "New in 1.10.1: Improved the sidebar and About window.",
     "New in 1.10.0: Added the commercial comparison matrix.",
     "New in 1.9.1: Totals are exact to the fils.",
     "New in 1.9.0: Added PDF report export.",
@@ -35,7 +36,7 @@ LINKS = (
     (
         "LinkedIn",
         "linkedin",
-        "https://www.linkedin.com/in/mohamed-abdeldayem-b80174a5/",
+        "https://www.linkedin.com/in/mohamed-nabel-abdeldayem-b80174a5/",
     ),
     ("Website", "web", "https://mohamed-nabel.pages.dev/"),
 )
@@ -46,7 +47,7 @@ DEVELOPER_LOGOS = {
     "light": ASSETS / "mn-logo-light.svg",
     "dark": ASSETS / "mn-logo-dark.svg",
 }
-DEVELOPER_LOGO_SIZE = QSize(51, 28)
+DEVELOPER_LOGO_SIZE = QSize(40, 40)
 
 
 class AboutDialog(QDialog):
@@ -102,6 +103,7 @@ class AboutDialog(QDialog):
             "Enter supplier quotes manually or import an Excel template.",
             "Compare total costs in KWD using the exchange rates you enter.",
             "Rank offers by price and delivery, and check quote validity and lead time.",
+            "Record commercial terms for each quote and export the comparison matrix.",
             "See why quotes were excluded and export the comparison to Excel.",
             "Send a one-page PDF report of the result to a manager for approval.",
         ):

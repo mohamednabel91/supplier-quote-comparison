@@ -9,8 +9,8 @@ ASSETS = Path(__file__).resolve().parent.parent / "src" / "quote_comparison" / "
 
 # SHA-256 of the brand kit files these copies were taken from.
 BRAND_KIT_SHA256 = {
-    "mn-logo-dark.svg": "9cbcac25d030d0cb334daacc16664a6bb1467fab06d7cb9cb689fa0acdfb4435",
-    "mn-logo-light.svg": "fa5ff74f30e107cecfc6fc2024e7a3fa6df9e745516c526e8b9881acb94c4882",
+    "mn-logo-dark.svg": "31396e7698bd9cba44420e9415a0487de9ee7d6ddabc41211b71ad546949401e",
+    "mn-logo-light.svg": "422643dea87a23a6c941303ac3a6e12387bdb878844b34d459bc7f8e6af90df2",
 }
 
 
