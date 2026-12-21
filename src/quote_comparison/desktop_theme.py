@@ -226,13 +226,13 @@ def apply_theme(widget, name):
         }
         QLabel[level="warning"] { color: $warning; background: $warning_bg; }
         QLabel[level="error"] { color: $error; background: $error_bg; }
-        QPushButton, QLineEdit, QSpinBox, QDateEdit, QComboBox {
+        QPushButton, QLineEdit, QPlainTextEdit, QSpinBox, QDateEdit, QComboBox {
             min-height: ${inner_height}px; padding: 5px 10px;
             color: $text; background-color: $surface;
             border: 1px solid $edge;
             border-radius: ${radius}px;
         }
-        QPushButton:hover, QLineEdit:hover, QSpinBox:hover, QDateEdit:hover,
+        QPushButton:hover, QLineEdit:hover, QPlainTextEdit:hover, QSpinBox:hover, QDateEdit:hover,
         QComboBox:hover { background: $hover; }
         QPushButton[role="stepper"] { padding-left: 0; padding-right: 0; }
         QPushButton[role="quiet"] {
@@ -283,10 +283,10 @@ def apply_theme(widget, name):
         QPushButton[role="primary"]:hover, QPushButton:checked:hover {
             text-decoration: underline;
         }
-        QPushButton:disabled, QLineEdit:disabled, QSpinBox:disabled, QDateEdit:disabled {
+        QPushButton:disabled, QLineEdit:disabled, QPlainTextEdit:disabled, QSpinBox:disabled, QDateEdit:disabled {
             color: $muted; background: $header; border-color: $line;
         }
-        QPushButton:focus, QLineEdit:focus, QSpinBox:focus, QDateEdit:focus,
+        QPushButton:focus, QLineEdit:focus, QPlainTextEdit:focus, QSpinBox:focus, QDateEdit:focus,
         QComboBox:focus, QTableView:focus {
             border: ${focus_width}px solid $focus; padding: 4px 9px;
         }
@@ -329,7 +329,8 @@ def apply_theme(widget, name):
             font-weight: bold; padding: 5px 14px;
         }
         QPushButton[role="excel"]:hover { background: $success; color: $on_success; }
-        QDialog#about { background: $canvas; }
+        QDialog#about, QDialog#commercialTerms { background: $canvas; }
+        QToolTip { background: $surface; color: $text; border: 1px solid $edge; }
         QPushButton[role="aboutLink"] {
             background: $surface; border: 1px solid $line; color: $text;
             min-height: 23px; padding: 2px 8px; font-size: 9pt;

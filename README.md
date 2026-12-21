@@ -13,7 +13,7 @@ The application calculates total landed cost based on:
 
 It ranks suppliers by a weighted score that balances price against delivery time, based on how urgent the request is. Quotes can be in different currencies and are compared in KWD. It also identifies the most economical offer, highlights the fastest delivery option, and calculates potential savings.
 
-**Version 1.9.1** makes every total exact to the fils. Two offers that differ by one fils are no longer treated as a tie, and the Excel report rounds its totals the same way as the app.
+**Version 1.10.0** adds a commercial comparison matrix to the desktop app. Record payment terms, delivery terms, warranty and other details for each offer, review them alongside the ranking, and export them to a separate Excel workbook.
 
 ---
 
@@ -62,11 +62,30 @@ This tool automates the quotation evaluation process and helps buyers identify:
 
 ✅ Excel Report Export
 
+✅ Commercial Comparison Matrix with Excel Export
+
 ✅ PDF Report for Approval
 
 ✅ Automatic Excel Report Opening
 
 ✅ Timestamped Report Generation
+
+---
+
+## Commercial Comparison Matrix (v1.10.0)
+
+When deciding between suppliers, a buyer may also need to consider payment terms, delivery terms (Incoterms), warranty and what is excluded from a quote. The desktop app lets you record these terms and review them together with the cost and ranking.
+
+1. On the **Quotes** step, select an offer and click **Commercial terms…**. Enter the quote reference, payment terms, delivery terms (Incoterms), warranty, and any notes or exclusions. All five fields are optional and each can contain up to 32,767 characters.
+2. Click **Save** to keep the terms with that quote. Two offers from the same supplier can have different terms. You can also add terms after importing quotes from the existing Excel template.
+3. Set the rates and conditions and compare as usual. On the **Results** step, scroll down to **Commercial comparison**. The table includes all offers, including excluded ones, with their original row, unit price, currency, total cost in KWD, rank, status and commercial terms. Scroll across to see all columns, or hover over a cell to read the full value.
+4. Click **Export Matrix** to save the table as a separate, fixed-value Excel workbook. The suggested filename is `commercial-matrix.xlsx`. The app asks for another name if the file already exists.
+
+For example, load the sample quotes and enter `30 days` and `DAP` as the payment and delivery terms for Supplier A, and `60 days` and `EXW` for Supplier D. Both offers keep their own terms in the matrix even when the ranking changes.
+
+Commercial terms are for review and do not affect eligibility, scoring or rankings. Empty fields appear as a dash in the app and as blank cells in the workbook. If you edit any terms after comparing, click **Compare** again before exporting.
+
+![Commercial comparison matrix with payment, delivery and warranty terms](screenshots/commercial-matrix.png)
 
 ---
 
@@ -119,9 +138,9 @@ The comparison now has a desktop window. It uses the same engine as the terminal
 
 The window walks through three steps:
 
-1. **Quotes**: load the sample, type quotes into the table, or download the Excel template, fill in one quote per row and import it. Rows with problems are listed by row number, so you can fix the file and import it again.
+1. **Quotes**: load the sample, type quotes into the table, or download the Excel template, fill in one quote per row and import it. Rows with problems are listed by row number, so you can fix the file and import it again. Select a quote to enter its optional commercial terms.
 2. **Rates and Conditions**: set the quantity, pick Normal, Urgent or Custom priority, switch the validity and lead-time checks on or off, and enter the KWD rate for each foreign currency. A live count shows how many offers pass the checks before you compare.
-3. **Results**: best overall, cheapest, fastest and maximum savings at the top, the ranked eligible offers, and the excluded offers with every reason. Export the result to the same Excel reports as the terminal, or to a PDF report.
+3. **Results**: best overall, cheapest, fastest and maximum savings at the top, the ranked eligible offers, and the excluded offers with every reason. Review the commercial comparison and export it to a separate Excel workbook. Export the result to the same Excel reports as the terminal, or to a PDF report.
 
 Switch between Light and Dark from the sidebar; the app remembers your choice. **About** shows the version, what's new, what the app does, and links.
 
@@ -323,14 +342,14 @@ quote_comparison_20261128_102455.xlsx
 
 ## How It Works
 
-1. Choose sample data, enter quotations manually, or import them from Excel.
+1. Choose sample data, enter quotations manually, or import them from Excel. In the desktop app, enter any commercial terms for each quote.
 2. Enter the exchange rate of any quote that isn't in KWD.
 3. Enter required quantity.
 4. Choose the request priority (Normal, Urgent, or Custom).
 5. Optionally check quote validity or set a maximum lead time.
 6. The system calculates total landed cost in KWD and ranks eligible offers when there are at least two.
-7. Review the results and any eligibility reasons.
-8. Export to Excel if needed.
+7. Review the results and any eligibility reasons. The desktop app also shows the commercial comparison.
+8. Export the Excel report or PDF if needed. From the desktop app, you can also export the commercial matrix to Excel.
 
 ---
 
@@ -432,7 +451,7 @@ The desktop window tests run only when PySide6 is installed; otherwise pytest sk
 
 ---
 
-## Project Structure (v1.9.1)
+## Project Structure (v1.10.0)
 
 `supplier_quote_comparison.py` starts the command-line tool and `run_desktop.py` starts the desktop app. The implementation lives under `src/quote_comparison`, and the tests live under `tests/`.
 
@@ -448,10 +467,12 @@ supplier-quote-comparison/
 |       |   |-- mn-logo-dark.svg
 |       |   `-- mn-logo-light.svg
 |       |-- cli.py
+|       |-- commercial_matrix.py
 |       |-- config.py
 |       |-- desktop.py
 |       |-- desktop_about.py
 |       |-- desktop_art.py
+|       |-- desktop_commercial.py
 |       |-- desktop_fields.py
 |       |-- desktop_results.py
 |       |-- desktop_theme.py
@@ -469,10 +490,12 @@ supplier-quote-comparison/
 - `__init__.py` holds the package description and version.
 - `assets/` holds the author's logo files for the About window, and `assets/fonts/` the Noto Sans fonts for the PDF report.
 - `cli.py` handles prompts and terminal output.
+- `commercial_matrix.py` builds and exports the commercial comparison matrix.
 - `config.py` defines settings, template columns, and sample quotes.
 - `desktop.py` connects the desktop app to the engine without any Qt code.
 - `desktop_ui.py` builds the main window and its three steps.
 - `desktop_results.py` shows the results cards and tables.
+- `desktop_commercial.py` holds the commercial terms editor and the matrix view.
 - `desktop_about.py`, `desktop_art.py`, `desktop_fields.py`, and `desktop_theme.py` hold the About window, drawn icons, input fields, and Light/Dark styles.
 - `eligibility.py` checks quote validity and lead time.
 - `excel_report.py` exports comparison and eligibility reports.
@@ -496,6 +519,13 @@ supplier-quote-comparison/
 ---
 
 ## Version History
+
+### v1.10.0
+
+- Added optional commercial terms per offer: quote reference, payment terms, delivery terms (Incoterms), warranty, and notes or exclusions.
+- Desktop app: select a quote and click **Commercial terms…** to edit its details. The Results step shows a matrix of all offers alongside their cost, rank and eligibility status.
+- Added **Export Matrix** to save the current commercial comparison as a separate Excel workbook, including excluded offers.
+- Added tests for repeated supplier names, blank terms, matching costs and ranks, and the desktop editing and export workflow.
 
 ### v1.9.1
 
@@ -624,7 +654,6 @@ supplier-quote-comparison/
 
 ## Future Improvements
 
-- Commercial Comparison Matrix
 - Historical Comparison Archive
 
 If you work in Procurement, Purchasing, Supply Chain, or Vendor Management and have suggestions for improvements, feel free to contribute.

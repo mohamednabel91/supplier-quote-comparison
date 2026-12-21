@@ -192,6 +192,8 @@ class ResultsView(QFrame):
 
     def __init__(self):
         super().__init__()
+        from quote_comparison.desktop_commercial import CommercialMatrixView
+
         self.setObjectName("scrollBody")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(GAP, GAP, GAP, GAP)
@@ -262,6 +264,8 @@ class ResultsView(QFrame):
         contents.addLayout(head)
         contents.addWidget(self.excluded)
         layout.addLayout(self.tables)
+        self.commercial = CommercialMatrixView()
+        layout.addWidget(self.commercial)
         layout.addWidget(self.rates)
         layout.addStretch()
         self.arrange(True)
@@ -314,6 +318,7 @@ class ResultsView(QFrame):
         excluded = [offer for offer in snapshot.offers if offer["status"] != "Eligible"]
         self._show_summary(snapshot.summary, eligible)
         self._show_tables(eligible, excluded)
+        self.commercial.show_snapshot(snapshot)
 
     def set_stale(self, stale):
         notice(

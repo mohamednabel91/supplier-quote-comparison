@@ -12,6 +12,7 @@ quote_eligibility_*.xlsx
 quote_template_*.xlsx
 # Default names used by the desktop app
 quote-comparison*.xlsx
+commercial-matrix*.xlsx
 supplier-quotes-template*.xlsx
 quote_comparison_*.pdf
 quote-comparison*.pdf

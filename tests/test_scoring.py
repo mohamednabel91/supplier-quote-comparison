@@ -380,6 +380,7 @@ def test_tied_with_finds_equal_costs_and_lead_times():
 
 
 def test_docstring_version_matches_version_constant():
+    assert quote_comparison.__version__ == "1.10.0"
     source = Path(quote_comparison.__file__).read_text(encoding="utf-8")
     match = re.search(r"^Version: (\S+)$", source, re.MULTILINE)
     assert match and match.group(1) == quote_comparison.__version__

@@ -21,6 +21,7 @@ from zipfile import BadZipFile
 from openpyxl.utils.exceptions import InvalidFileException
 
 from quote_comparison import (
+    commercial_matrix,
     config,
     eligibility,
     excel_report,
@@ -57,6 +58,11 @@ class Quote:
     currency: str = config.BASE_CURRENCY
     valid_until: date | str | None = None
     source_row: int | None = None
+    quote_reference: str = ""
+    payment_terms: str = ""
+    delivery_terms: str = ""
+    warranty: str = ""
+    notes: str = ""
 
 
 @dataclass(frozen=True)
@@ -169,6 +175,13 @@ def _normalized_quotes(quotes):
             continue
         row["excel_row"] = quote.source_row
         row["source_row"] = quote.source_row if quote.source_row is not None else index
+        row.update(
+            quote_reference=quote.quote_reference,
+            payment_terms=quote.payment_terms,
+            delivery_terms=quote.delivery_terms,
+            warranty=quote.warranty,
+            notes=quote.notes,
+        )
         rows.append(row)
     if len(quotes) < 2:
         issues.append("Enter at least two quotes.")
@@ -343,6 +356,15 @@ class ComparisonSession:
                 snapshot.offers, conditions.quantity, snapshot.price_weight
             )
         workbook_io._save_workbook(workbook, path, unique=False)
+        return path
+
+    def export_commercial_matrix(self, filename):
+        """Save the commercial matrix of the current comparison without overwriting."""
+        snapshot = self._snapshot
+        if snapshot is None or self._stale:
+            raise StaleResultError("Compare again before exporting.")
+        path = _xlsx_path(filename)
+        commercial_matrix.save_commercial_matrix(snapshot, path)
         return path
 
     def export_pdf(self, filename):
