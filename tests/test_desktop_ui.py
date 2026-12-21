@@ -9,6 +9,7 @@ from openpyxl.utils.exceptions import IllegalCharacterError
 pytest.importorskip("PySide6", reason="Desktop dependencies are optional")
 
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QFont
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -25,7 +26,7 @@ from quote_comparison.desktop_commercial import (
     CommercialTermsDialog,
 )
 from quote_comparison.desktop_fields import CurrencyCombo
-from quote_comparison.desktop_ui import SETTINGS_KEY, DesktopWindow
+from quote_comparison.desktop_ui import SETTINGS_KEY, STEPS, DesktopWindow
 
 
 @pytest.fixture(scope="module")
@@ -311,6 +312,35 @@ def test_sidebar_tools_fit_in_both_themes(window, app, width):
         assert window.theme_buttons[theme].isChecked()
 
 
+@pytest.mark.parametrize("state", ["todo", "current", "done"])
+def test_sidebar_step_names_fit_at_1160(app, tmp_path, state):
+    original_font = app.font()
+    app.setFont(QFont("Segoe UI", 10))
+    window = None
+    try:
+        settings = QSettings(str(tmp_path / "theme.ini"), QSettings.Format.IniFormat)
+        window = DesktopWindow(settings)
+        window.show()
+        window.resize(680, 780)
+        app.processEvents()
+        window.resize(1160, 780)
+        app.processEvents()
+        for number, (step, name) in enumerate(zip(window.step_labels, STEPS), start=1):
+            step.show_state(number, name, state, name)
+        app.processEvents()
+
+        assert window.width() == 1160
+        for step, name in zip(window.step_labels, STEPS):
+            assert step.name.text() == name
+            assert step.name.font().pointSize() == 10
+            assert step.name.height() >= step.name.heightForWidth(step.name.width())
+            assert step.rect().contains(step.name.geometry())
+    finally:
+        if window is not None:
+            window.close()
+        app.setFont(original_font)
+
+
 def test_about_displays_version_and_opens_developer_links(window, monkeypatch):
     from quote_comparison import __version__, desktop_about
 
@@ -323,8 +353,12 @@ def test_about_displays_version_and_opens_developer_links(window, monkeypatch):
     dialog = desktop_about.AboutDialog(window)
     labels = [control.text() for control in dialog.findChildren(QLabel)]
     assert f"Version {__version__}" in labels
-    assert f"New in {__version__}: Added the commercial comparison matrix." in labels
+    assert f"New in {__version__}: Improved the sidebar and About window." in labels
     assert "What you can do" in labels
+    assert (
+        "Record commercial terms for each quote and export the comparison matrix."
+        in labels
+    )
     assert "© 2026 Mohamed Nabel" in labels
     for _, brand, target in desktop_about.LINKS:
         control = dialog.link_buttons[brand]
@@ -348,8 +382,8 @@ def test_about_shows_developer_logo_for_each_theme(window, app):
         assert logo is not None and logo.isVisible()
         assert logo.renderer().isValid()
         assert logo.accessibleName() == "Mohamed Nabel logo"
-        assert logo.height() == 28
-        assert logo.width() >= 48
+        assert logo.height() == 40
+        assert logo.width() == 40
         assert dialog.logo_theme == theme
         text = next(
             control
